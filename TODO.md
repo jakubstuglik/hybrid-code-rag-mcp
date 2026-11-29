@@ -56,3 +56,11 @@ to be tracked as a distinct item.
 [Analysis ->](docs/features/structural-metadata-graph/analysis.md)
 
 ## 12. Reranker pluggable rules for specific project config.
+
+## 13. Retrieval tool development options
+Options for extending the MCP tool set (not a commitment): exact symbol lookup,
+indexed grep with a path filter, per-result coverage/confidence and index-commit
+stamps, a compiler-accurate call graph (callers / impact), and optional LLM
+features. Status: pending decision.
+
+[Analysis ->](docs/features/retrieval-roadmap/analysis.md)
