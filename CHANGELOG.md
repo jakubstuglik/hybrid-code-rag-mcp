@@ -27,6 +27,27 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-11-30
+
+### Fixed
+- Kotlin classes and objects that delegate with `by` and then declare a
+  body are chunked as members again. tree-sitter-kotlin reports no
+  `class_body` and parses that body as the delegate's trailing lambda, so
+  the reader emitted the whole type as `class_summary` splits (often over
+  20k characters) and no method chunks. A trailing lambda whose statements
+  are mostly declarations is now the class body: the summary lists
+  signatures, and functions, properties, initializers and nested types are
+  their own chunks. Property accessors that the grammar lifts out next to
+  the property stay on that property chunk. A trailing lambda of ordinary
+  expressions stays part of the delegate. A `companion object` in that
+  position is still not a separate chunk. `MAX_CHUNK_CHARS` is unchanged.
+
+### Upgrade notes
+- No config change and no `--clear`. The next refresh re-chunks a Kotlin
+  file only when change detection marks it modified. A file already stored
+  as whole-class summary splits keeps those points until its content
+  changes or its manifest entry is removed and the file is indexed again.
+
 ## [0.24.0] - 2026-11-16
 
 ### Added
@@ -880,7 +901,8 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 - Qdrant backend with hybrid dense + sparse (BM25-style) search, incremental
   refresh driven by a manifest, path mapping and path excludes.
 
-[Unreleased]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.22.1...v0.23.0
 [0.22.1]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.22.0...v0.22.1

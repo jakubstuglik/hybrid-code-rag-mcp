@@ -103,6 +103,12 @@ VRAM per forward pass is unchanged by these parameters (one PyTorch dense worker
 **Reindexing**
 Not needed. The pipelined and sequential paths produce identical points and vectors, and existing collections and manifests stay compatible. `--clear` now also removes overlay manifests (branch and tag), so overlays are fully rebuilt after a clear.
 
+### Upgrading: Kotlin interface-delegation bodies (0.25.0)
+
+| Change | Reindex? |
+|---|---|
+| A Kotlin `by` delegate whose trailing lambda is a class body is chunked as members instead of one whole-class summary. `MAX_CHUNK_CHARS` is unchanged. A trailing lambda of ordinary expressions is unchanged. A `companion object` in that position is still not its own chunk | No `--clear`. Only files change detection marks modified are re-chunked. A file already indexed in the old shape stays until its content changes or its manifest entry is removed |
+
 ### Upgrading: SQL dialect kept on manifest load (0.23.0)
 
 | Change | Reindex? |
