@@ -795,3 +795,284 @@ class TestJoinWhereClauses:
     )
     def test_other_code_untouched(self, src):
         assert self._join(src) == src.encode("utf-8")
+
+
+# tree-sitter-kotlin parses ``: Printer by helper { members }`` as a trailing
+# lambda on the delegate and emits no class_body. The reader must recover
+# declaration-heavy lambdas as the class body.
+
+DELEGATED_SRC = '''package com.example.printers
+
+interface Printer {
+    fun printLine(text: String)
+}
+
+class Helper : Printer {
+    override fun printLine(text: String) {
+        println(text)
+    }
+}
+
+class TicketPrinter(
+    private val helper: Helper,
+) : Printer by helper {
+    private val title = "ticket"
+
+    val price: Int
+        get() = 1
+        set(value) { field = value }
+
+    init {
+        printLine(title)
+    }
+
+    fun load() {
+        val marker = "LOAD_BODY_MARKER"
+        printLine(marker)
+    }
+
+    class Tray {
+        fun slots(): Int = 2
+    }
+}
+'''
+
+
+class TestDelegatedClassBody:
+    """A ``by`` delegate must not swallow the class body into one summary."""
+
+    @pytest.fixture
+    def docs(self, tmp_path, reader):
+        return reader.load_data(_write(tmp_path, "TicketPrinter.kt", DELEGATED_SRC))
+
+    @staticmethod
+    def _fn(docs, name):
+        found = [d for d in docs if d.metadata.get("function_name") == name]
+        assert len(found) == 1, f"expected one chunk for {name}, got {len(found)}"
+        return found[0]
+
+    def test_body_is_members_not_one_summary(self, docs):
+        summary = _summary(docs, "TicketPrinter")
+        assert summary.metadata["node_type"] == "class_summary"
+        assert "LOAD_BODY_MARKER" not in summary.text
+        assert "fun load()" in summary.text
+        assert "init { ... }" in summary.text
+        assert "class Tray" in summary.text
+        header = next(line for line in summary.text.splitlines() if line.startswith("// Class:"))
+        assert header.endswith(": Printer by helper")
+        assert "fun load" not in header
+        assert "LOAD_BODY_MARKER" not in header
+
+        load = self._fn(docs, "load")
+        assert load.metadata["node_type"] == "method_declaration"
+        assert load.metadata["class_name"] == "TicketPrinter"
+        assert "LOAD_BODY_MARKER" in load.text
+        assert (load.metadata["start_line"], load.metadata["end_line"]) == (26, 29)
+        assert not _by_type(docs, "class_summary_split")
+
+    def test_accessor_siblings_stay_on_the_property(self, docs):
+        fields = [
+            d
+            for d in _by_type(docs, "field_declaration")
+            if d.metadata.get("class_name") == "TicketPrinter" and "val price" in d.text
+        ]
+        assert len(fields) == 1
+        price = fields[0]
+        assert "get() = 1" in price.text
+        assert "set(value)" in price.text
+        assert (price.metadata["start_line"], price.metadata["end_line"]) == (18, 20)
+        assert "accessor_end_line" not in price.metadata
+        assert "accessor_end_byte" not in price.metadata
+
+    def test_init_block_and_nested_type(self, docs):
+        inits = [
+            d
+            for d in _by_type(docs, "initializer_block")
+            if d.metadata.get("class_name") == "TicketPrinter"
+        ]
+        assert len(inits) == 1
+        assert "init {" in inits[0].text
+        assert "printLine(title)" in inits[0].text
+        assert (inits[0].metadata["start_line"], inits[0].metadata["end_line"]) == (22, 24)
+        slots = self._fn(docs, "slots")
+        assert slots.metadata["class_name"] == "Tray"
+        assert slots.metadata["node_type"] == "method_declaration"
+        assert "// Class: TicketPrinter > class Tray" in slots.text
+        tray = _summary(docs, "Tray")
+        assert tray.metadata["outer_class"] == "TicketPrinter"
+
+    def test_plain_class_accessor_unchanged(self, tmp_path, reader):
+        src = "class Plain {\n    val price: Int\n        get() = 4\n}\n"
+        docs = reader.load_data(_write(tmp_path, "Plain.kt", src))
+        fields = _by_type(docs, "field_declaration")
+        assert len(fields) == 1
+        assert "get() = 4" in fields[0].text
+        assert (fields[0].metadata["start_line"], fields[0].metadata["end_line"]) == (2, 3)
+
+    def test_expression_lambda_is_not_a_class_body(self, tmp_path, reader):
+        src = (
+            "class ExprOnly : Listener by helper {\n"
+            '    println("EXPR_ONLY_MARKER")\n'
+            "    log(1)\n"
+            "}\n"
+        )
+        docs = reader.load_data(_write(tmp_path, "ExprOnly.kt", src))
+        assert not [d for d in docs if d.metadata.get("function_name")]
+        summary = _summary(docs, "ExprOnly")
+        assert "EXPR_ONLY_MARKER" in summary.text
+        assert summary.metadata["node_type"] == "class_summary"
+
+    def test_even_split_stays_on_the_delegate(self, tmp_path, reader):
+        src = (
+            "class Half : Listener by helper {\n"
+            "    fun real(): Int = 1\n"
+            '    println("HALF_MARKER")\n'
+            "}\n"
+        )
+        docs = reader.load_data(_write(tmp_path, "Half.kt", src))
+        assert not [d for d in docs if d.metadata.get("function_name") == "real"]
+        assert "HALF_MARKER" in _summary(docs, "Half").text
+
+    def test_delegate_argument_lambda_keeps_real_body(self, tmp_path, reader):
+        src = '''class Wrapped(
+    private val helper: Helper,
+) : Printer by helper({
+    println("ARG_MARKER")
+}) {
+    fun realMethod(): Int {
+        val marker = "REAL_METHOD_MARKER"
+        return marker.length
+    }
+}
+'''
+        docs = reader.load_data(_write(tmp_path, "Wrapped.kt", src))
+        method = self._fn(docs, "realMethod")
+        assert "REAL_METHOD_MARKER" in method.text
+        assert (method.metadata["start_line"], method.metadata["end_line"]) == (6, 9)
+        summary = _summary(docs, "Wrapped")
+        assert "ARG_MARKER" in summary.text
+        assert "REAL_METHOD_MARKER" not in summary.text
+        assert not [d for d in docs if d.metadata.get("function_name") not in (None, "realMethod")]
+
+    def test_object_and_second_supertype(self, tmp_path, reader):
+        src = '''object Registry : Printer by helper {
+    fun register(): Int = 1
+    val size = 2
+}
+
+class Two : A by a, B by b {
+    fun only(): Int = 1
+}
+'''
+        docs = reader.load_data(_write(tmp_path, "Registry.kt", src))
+        register = self._fn(docs, "register")
+        assert register.metadata["class_name"] == "Registry"
+        reg = _summary(docs, "Registry")
+        assert "// Class: object Registry : Printer by helper" in reg.text
+        assert "fun register(): Int" in reg.text
+        assert "val size = 2" in reg.text
+        assert "= 1" not in reg.text
+        two = _summary(docs, "Two")
+        header = next(line for line in two.text.splitlines() if line.startswith("// Class:"))
+        assert header.endswith(": A by a, B by b")
+        assert "fun only(): Int" in two.text
+        assert "= 1" not in next(
+            line for line in two.text.splitlines() if "fun only" in line
+        )
+        assert "= 1" in self._fn(docs, "only").text
+
+    def test_bodyless_delegate_has_no_members(self, tmp_path, reader):
+        src = "class PlainDelegate : Printer by helper\n"
+        docs = reader.load_data(_write(tmp_path, "PlainDelegate.kt", src))
+        assert not [d for d in docs if d.metadata.get("function_name")]
+        summary = _summary(docs, "PlainDelegate")
+        assert summary.metadata["node_type"] == "class_summary"
+        assert "Printer by helper" in summary.text
+
+    def test_second_supertype_overview_keeps_both_labels(self, tmp_path, reader, monkeypatch):
+        monkeypatch.setattr(KotlinFileReader, "MAX_SUMMARY_CHARS", 30)
+        src = "class Two : A by a, B by b {\n    fun only(): Int = 1\n}\n"
+        docs = reader.load_data(_write(tmp_path, "Two.kt", src))
+        text = _by_type(docs, "class_overview")[0].text
+        assert "extending A by a, B by b with 1 functions." in text
+        assert "fun only" not in text
+        assert "functions: only" in text
+
+    def test_companion_inside_delegate_is_not_an_outer_method(self, tmp_path, reader):
+        src = '''class WithCompanion : Printer by helper {
+    fun outer(): Int = 1
+    companion object Factory {
+        fun create(): Int = 2
+    }
+}
+'''
+        docs = reader.load_data(_write(tmp_path, "WithCompanion.kt", src))
+        assert self._fn(docs, "outer").metadata["class_name"] == "WithCompanion"
+        assert not [d for d in docs if d.metadata.get("function_name") == "create"]
+        assert "fun create" not in _summary(docs, "WithCompanion").text
+
+    def test_empty_and_comment_only_stay_whole(self, tmp_path, reader):
+        src = '''class EmptyBrace : Listener by helper {
+}
+
+class Note : Listener by helper {
+    // this comment is not a member declaration at all
+}
+'''
+        docs = reader.load_data(_write(tmp_path, "Empty.kt", src))
+        for name in ("EmptyBrace", "Note"):
+            summary = _summary(docs, name)
+            assert summary.metadata["node_type"] == "class_summary"
+            assert "by helper" in summary.text
+        assert not [d for d in docs if d.metadata.get("function_name")]
+
+    def test_crlf_offsets(self, tmp_path, reader):
+        src = (
+            "class Ticket(\n"
+            "    private val helper: Helper,\n"
+            ") : Printer by helper {\n"
+            "    fun load(): Int {\n"
+            "        return 1\n"
+            "    }\n"
+            "}\n"
+        )
+        path = tmp_path / "Ticket.kt"
+        path.write_bytes(src.replace("\n", "\r\n").encode("utf-8"))
+        docs = reader.load_data(path)
+        load = self._fn(docs, "load")
+        assert (load.metadata["start_line"], load.metadata["end_line"]) == (4, 6)
+        assert "return 1" in load.text
+        assert "return 1" not in _summary(docs, "Ticket").text
+
+    def test_overview_supertype_omits_body(self, tmp_path, reader, monkeypatch):
+        monkeypatch.setattr(KotlinFileReader, "MAX_SUMMARY_CHARS", 40)
+        docs = reader.load_data(_write(tmp_path, "TicketPrinter.kt", DELEGATED_SRC))
+        overviews = [
+            d
+            for d in _by_type(docs, "class_overview")
+            if d.metadata.get("class_name") == "TicketPrinter"
+        ]
+        assert len(overviews) == 1
+        text = overviews[0].text
+        assert "Printer by helper" in text
+        assert "LOAD_BODY_MARKER" not in text
+        assert "extending Printer by helper with" in text
+
+    def test_long_method_is_not_a_summary_split(self, tmp_path, reader):
+        body = "x" * 3000
+        src = (
+            "class Big : Listener by helper {\n"
+            "    fun huge(): String {\n"
+            f'        val marker = "HUGE_{body}"\n'
+            "        return marker\n"
+            "    }\n"
+            "}\n"
+        )
+        docs = reader.load_data(_write(tmp_path, "Big.kt", src))
+        huge = self._fn(docs, "huge")
+        assert huge.metadata["node_type"] == "method_declaration"
+        assert f"HUGE_{body}" in huge.text
+        summary = _summary(docs, "Big")
+        assert summary.metadata["node_type"] == "class_summary"
+        assert "HUGE_" not in summary.text
+        assert not _by_type(docs, "class_summary_split")

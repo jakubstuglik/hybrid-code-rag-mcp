@@ -41,7 +41,12 @@ Grammar notes (tree-sitter-kotlin from tree_sitter_language_pack):
     * a ``where`` clause that starts on a new line is not recognised (the
       newline ends the declaration), so the file is parsed from a
       line-preserving copy where that line break is moved after ``where``
-      (see ``_join_where_clauses``).
+      (see ``_join_where_clauses``);
+    * a class body written after an interface delegate (``: Printer by helper
+      { ... }``) is parsed as that delegate's trailing lambda, with no
+      ``class_body``. When the lambda's statements are mostly declarations
+      the reader walks them as the class body. A trailing lambda of ordinary
+      expressions stays part of the delegate.
 """
 
 import re
@@ -179,6 +184,162 @@ def _get_body(node: Node) -> Optional[Node]:
     return None
 
 
+# Declarations the grammar can still see inside a swallowed delegate lambda.
+_DELEGATED_BODY_DECLS = frozenset(
+    {
+        "function_declaration",
+        "secondary_constructor",
+        "property_declaration",
+        "class_declaration",
+        "object_declaration",
+        "companion_object",
+        "type_alias",
+        "anonymous_initializer",
+        "enum_entry",
+    }
+)
+_ACCESSOR_TYPES = frozenset({"getter", "setter"})
+
+
+def _node_bytes(node: Node, content_bytes: bytes) -> bytes:
+    return content_bytes[node.start_byte : node.end_byte]
+
+
+def _is_swallowed_init(node: Node, content_bytes: bytes) -> bool:
+    """``init { ... }`` inside a delegate lambda is a ``call_expression``."""
+    if node.type != "call_expression" or not node.children:
+        return False
+    first = node.children[0]
+    if first.type != "simple_identifier":
+        return False
+    if _node_bytes(first, content_bytes) != b"init":
+        return False
+    return b"{" in content_bytes[first.end_byte : node.end_byte]
+
+
+def _is_misparsed_companion(node: Node, content_bytes: bytes) -> bool:
+    """``companion object`` inside a delegate lambda is an infix expression.
+
+    Its members are not walked: emitting them would attach them to the outer
+    type. The companion text stays in the class only when the whole declaration
+    is the summary fallback.
+    """
+    if node.type != "infix_expression" or len(node.children) < 2:
+        return False
+    first, second = node.children[0], node.children[1]
+    if first.type != "simple_identifier" or second.type != "simple_identifier":
+        return False
+    return _node_bytes(first, content_bytes) == b"companion" and _node_bytes(
+        second, content_bytes
+    ) == b"object"
+
+
+def _lambda_ending_at(node: Node, end_byte: int) -> Optional[Node]:
+    """Outermost ``lambda_literal`` under *node* that ends at *end_byte*."""
+    found: List[Node] = []
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if current.type == "lambda_literal" and current.end_byte == end_byte:
+            found.append(current)
+        stack.extend(current.children)
+    if not found:
+        return None
+    return min(found, key=lambda item: item.start_byte)
+
+
+def _delegation_specifiers(node: Node) -> List[Node]:
+    specs: List[Node] = []
+    for child in node.children:
+        if child.type == "delegation_specifier":
+            specs.append(child)
+        elif child.type == "delegation_specifiers":
+            specs.extend(
+                sub for sub in child.children if sub.type == "delegation_specifier"
+            )
+    return specs
+
+
+def _statements_look_like_class_body(stmts: Node, content_bytes: bytes) -> bool:
+    """True when *stmts* is a swallowed class body, not a trailing-lambda delegate.
+
+    Comments, property accessors and a misparsed ``companion object`` are
+    ignored. A strict majority of what remains must be declarations (or an
+    ``init`` block). An even split, or a lambda of ordinary calls, is left
+    on the delegate expression.
+    """
+    meaningful = 0
+    declarations = 0
+    for child in _iter_members(stmts):
+        if not child.is_named or child.type in _ACCESSOR_TYPES or child.type in _COMMENT_TYPES:
+            continue
+        if _is_misparsed_companion(child, content_bytes):
+            continue
+        meaningful += 1
+        if child.type in _DELEGATED_BODY_DECLS or _is_swallowed_init(child, content_bytes):
+            declarations += 1
+    if declarations == 0:
+        return False
+    return declarations * 2 > meaningful
+
+
+def _delegated_class_lambda(node: Node, content_bytes: bytes) -> Optional[Node]:
+    """Lambda the grammar used instead of a ``class_body``, or None.
+
+    Only the last delegation specifier is considered, and only when its
+    lambda runs to the end of the class or object.
+    """
+    if node.type not in _CONTAINER_TYPES or _get_body(node) is not None:
+        return None
+    specs = _delegation_specifiers(node)
+    if not specs:
+        return None
+    lam = _lambda_ending_at(specs[-1], node.end_byte)
+    if lam is None:
+        return None
+    stmts = next((child for child in lam.children if child.type == "statements"), None)
+    if stmts is None or not _statements_look_like_class_body(stmts, content_bytes):
+        return None
+    return lam
+
+
+def _lambda_statements(lam: Node) -> Optional[Node]:
+    for child in lam.children:
+        if child.type == "statements":
+            return child
+    return None
+
+
+def _effective_body(node: Node, content_bytes: bytes) -> Optional[Node]:
+    """Real ``class_body`` / ``enum_class_body``, or recovered delegate statements."""
+    body = _get_body(node)
+    if body is not None:
+        return body
+    lam = _delegated_class_lambda(node, content_bytes)
+    if lam is None:
+        return None
+    return _lambda_statements(lam)
+
+
+def _iter_class_members(body: Node, content_bytes: bytes):
+    """Members of a real class body, or of a recovered delegate lambda.
+
+    Accessor siblings are not yielded: they stay on the property chunk.
+    Anything that is not a declaration, a comment or an ``init`` block is
+    left out so a misparsed companion does not leak into the outer type.
+    """
+    if body.type in _BODY_TYPES:
+        yield from _iter_members(body)
+        return
+    for child in _iter_members(body):
+        if child.type in _ACCESSOR_TYPES:
+            continue
+        if child.type in _DELEGATED_BODY_DECLS or child.type in _COMMENT_TYPES:
+            yield child
+        elif _is_swallowed_init(child, content_bytes):
+            yield child
+
+
 def _header_until(node: Node, content_bytes: bytes, stop_types) -> str:
     """Declaration text up to (excluding) the first child of *stop_types*.
 
@@ -196,8 +357,20 @@ def _header_until(node: Node, content_bytes: bytes, stop_types) -> str:
 
 
 def _get_class_header(node: Node, content_bytes: bytes) -> str:
-    """e.g. ``@Ann data class P(val x: Int) : Base(), I`` / ``companion object Factory``."""
-    return _header_until(node, content_bytes, _BODY_TYPES)
+    """e.g. ``@Ann data class P(val x: Int) : Base(), I`` / ``companion object Factory``.
+
+    A recovered delegate body is not a ``class_body`` child, so the header is
+    cut at the swallowed lambda's opening brace.
+    """
+    lam = _delegated_class_lambda(node, content_bytes)
+    if lam is None:
+        return _header_until(node, content_bytes, _BODY_TYPES)
+    header = (
+        content_bytes[node.start_byte : lam.start_byte]
+        .decode("utf-8", errors="replace")
+        .strip()
+    )
+    return _collapse(header).rstrip("{").strip()
 
 
 def _get_function_signature(node: Node, content_bytes: bytes) -> str:
@@ -207,6 +380,28 @@ def _get_function_signature(node: Node, content_bytes: bytes) -> str:
 
 def _get_constructor_signature(node: Node, content_bytes: bytes) -> str:
     return _header_until(node, content_bytes, {"statements", "block", "{"})
+
+
+def _attach_accessor_span(
+    node: Node, content_bytes: bytes
+) -> Optional[Tuple[str, int, int]]:
+    """Property text plus sibling ``get``/``set`` the delegate lambda lifted out.
+
+    Inside a real class body the accessors are children of the property, so
+    the span is unchanged. Returns ``(text, end_line, end_byte)`` when the
+    following siblings extend the property, else None.
+    """
+    end_byte = node.end_byte
+    end_row = node.end_point[0]
+    nxt = node.next_sibling
+    while nxt is not None and nxt.type in _ACCESSOR_TYPES:
+        end_byte = nxt.end_byte
+        end_row = nxt.end_point[0]
+        nxt = nxt.next_sibling
+    if end_byte == node.end_byte:
+        return None
+    text = content_bytes[node.start_byte:end_byte].decode("utf-8", errors="replace").strip()
+    return text, end_row + 1, end_byte
 
 
 def _get_property_signature(node: Node, content_bytes: bytes) -> str:
@@ -254,16 +449,21 @@ def _class_kind(node: Node, content_bytes: bytes) -> str:
     return "class"
 
 
+def _specifier_text(spec: Node, content_bytes: bytes, stop_byte: Optional[int]) -> str:
+    end = spec.end_byte
+    if stop_byte is not None and spec.start_byte < stop_byte <= spec.end_byte:
+        end = stop_byte
+    return _collapse(
+        content_bytes[spec.start_byte:end].decode("utf-8", errors="replace")
+    )
+
+
 def _get_supertypes(node: Node, content_bytes: bytes) -> List[str]:
-    result = []
-    for child in node.children:
-        if child.type == "delegation_specifier":
-            result.append(_collapse(_text(child, content_bytes)))
-        elif child.type == "delegation_specifiers":
-            for sub in child.children:
-                if sub.type == "delegation_specifier":
-                    result.append(_collapse(_text(sub, content_bytes)))
-    return result
+    lam = _delegated_class_lambda(node, content_bytes)
+    stop = lam.start_byte if lam is not None else None
+    return [
+        _specifier_text(spec, content_bytes, stop) for spec in _delegation_specifiers(node)
+    ]
 
 
 def _iter_members(body: Node):
@@ -486,6 +686,8 @@ class KotlinFileReader(BaseFileReader):
             return line
         if t == "anonymous_initializer":
             return "init { ... }"
+        if t == "call_expression" and _is_swallowed_init(child, content_bytes):
+            return "init { ... }"
         if t == "type_alias":
             return _collapse(_text(child, content_bytes))
         if t in _CONTAINER_TYPES:
@@ -496,14 +698,14 @@ class KotlinFileReader(BaseFileReader):
     def _build_class_summary(
         self, node: Node, content_bytes: bytes, context_prefix: str
     ) -> Optional[str]:
-        body = _get_body(node)
+        body = _effective_body(node, content_bytes)
         if body is None:
             return None
         header = _get_class_header(node, content_bytes)
         if not header:
             return None
         members = []
-        for child in _iter_members(body):
+        for child in _iter_class_members(body, content_bytes):
             line = self._member_line(child, content_bytes)
             if line:
                 members.append(f"    {line}")
@@ -514,7 +716,7 @@ class KotlinFileReader(BaseFileReader):
     def _build_class_overview(
         self, node: Node, content_bytes: bytes, context_prefix: str, class_name: str
     ) -> Optional[str]:
-        body = _get_body(node)
+        body = _effective_body(node, content_bytes)
         header = _get_class_header(node, content_bytes)
         if body is None or not header:
             return None
@@ -526,7 +728,7 @@ class KotlinFileReader(BaseFileReader):
             "functions": [],
             "inner types": [],
         }
-        for child in _iter_members(body):
+        for child in _iter_class_members(body, content_bytes):
             name = _get_name(child, content_bytes)
             if child.type == "enum_entry" and name:
                 buckets["constants"].append(name)
@@ -659,6 +861,12 @@ class KotlinFileReader(BaseFileReader):
             nesting: List[str],
             current_header: Optional[str] = None,
         ) -> None:
+            if current_class is not None and _is_swallowed_init(node, content_bytes):
+                chunk_text = _text(node, content_bytes)
+                full = f"{prefix_for(current_class, nesting, current_header)}\n{chunk_text}"
+                raw.append(("initializer_block", node, full, current_class or "", {}))
+                return
+
             if node.type in _CONTAINER_TYPES:
                 name = _get_name(node, content_bytes) or ""
                 header = _get_class_header(node, content_bytes)
@@ -689,20 +897,24 @@ class KotlinFileReader(BaseFileReader):
                         )
                         if overview:
                             raw.append(("class_overview", node, overview, name, extra))
-                body = _get_body(node)
+                body = _effective_body(node, content_bytes)
                 if body is not None:
-                    for child in _iter_members(body):
+                    for child in _iter_class_members(body, content_bytes):
                         traverse(child, name, new_nesting, header)
                 return
 
             if node.type in self.LEAF_NODE_MAP:
                 chunk_text = _text(node, content_bytes)
+                extra: dict = {}
+                if node.type == "property_declaration":
+                    span = _attach_accessor_span(node, content_bytes)
+                    if span is not None:
+                        chunk_text, extra["accessor_end_line"], extra["accessor_end_byte"] = span
                 if node.type in _COMMENT_TYPES:
                     if len(chunk_text) < self.MIN_COMMENT_CHARS:
                         return
                     if current_class and current_class in emitted_summaries:
                         return
-                extra: dict = {}
                 if node.type == "function_declaration":
                     receiver = _get_receiver_type(node, content_bytes)
                     if receiver:
@@ -784,14 +996,16 @@ class KotlinFileReader(BaseFileReader):
                     continue
             meta = base_meta(class_name or None)
             meta.update(extra)
+            end_line = meta.pop("accessor_end_line", node.end_point[0] + 1)
+            end_byte = meta.pop("accessor_end_byte", node.end_byte)
             documents.extend(
                 self._make_documents(
                     full_text,
                     node_type,
                     node.start_point[0] + 1,
-                    node.end_point[0] + 1,
+                    end_line,
                     node.start_byte,
-                    node.end_byte,
+                    end_byte,
                     file_path_str,
                     file_datetime,
                     extra_metadata=meta,
