@@ -13,7 +13,10 @@ from typing import Any, Callable, List, Optional
 
 from llama_index.core.bridge.pydantic import PrivateAttr
 from llama_index.core.embeddings import BaseEmbedding
-from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+try:
+    from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+except ImportError:  # only the PyTorch backend needs it (not TEI/ONNX/OpenAI)
+    HuggingFaceEmbedding = None  # type: ignore[assignment,misc]
 
 from shared.log import log, log_warn
 
@@ -332,6 +335,8 @@ def get_embed_backend_family(cfg: Any) -> str:
         return "openai"
     if str(getattr(cfg, "EMBED_BACKEND", "") or "").lower() == "openai":
         return "openai"
+    if str(getattr(cfg, "EMBED_BACKEND", "") or "").lower() == "onnx":
+        return "onnx"
     use_tei = getattr(cfg, "USE_TEI", False)
     return "tei" if use_tei else "pytorch"
 
@@ -787,7 +792,7 @@ def validate_device_config(cfg: Any) -> DeviceCheckResult:
     if resolve_embedding_mode(cfg) == "remote":
         return result  # remote endpoint: no local device to check
     use_tei = getattr(cfg, "USE_TEI", False) or (
-        str(getattr(cfg, "EMBED_BACKEND", "") or "").lower() == "openai"
+        str(getattr(cfg, "EMBED_BACKEND", "") or "").lower() in ("openai", "onnx")
     )
     use_openvino = getattr(cfg, "USE_OPENVINO_EMBEDDING", False)
     openvino_device = getattr(cfg, "OPENVINO_EMBED_DEVICE", "GPU").upper()
@@ -1096,6 +1101,12 @@ def get_embed_model(device: str | None = None, cfg: Any = None) -> BaseEmbedding
             retries=int(getattr(cfg, "EMBEDDING_REQUEST_RETRIES", TEI_TRANSIENT_RETRIES)),
         )
 
+    if str(getattr(cfg, "EMBED_BACKEND", "") or "").lower() == "onnx":
+        # In-process ONNX Runtime (fastembed): no Docker, no PyTorch.
+        from shared.onnx_embedding import onnx_embedding_from_config
+
+        return onnx_embedding_from_config(cfg)
+
     use_tei = getattr(cfg, "USE_TEI", False)
 
     if use_tei:
@@ -1184,6 +1195,12 @@ def get_embed_model(device: str | None = None, cfg: Any = None) -> BaseEmbedding
     if truncate_dim:
         kwargs["truncate_dim"] = int(truncate_dim)
 
+    if HuggingFaceEmbedding is None:
+        raise ImportError(
+            "The PyTorch embedding backend needs llama-index-embeddings-huggingface "
+            "(and sentence-transformers/torch). Install requirements/requirements.txt, "
+            'or use USE_TEI = True or EMBED_BACKEND = "onnx".'
+        )
     embed_model = HuggingFaceEmbedding(**kwargs)
     apply_configured_embed_dtype(embed_model, effective_device, cfg)
     return embed_model
