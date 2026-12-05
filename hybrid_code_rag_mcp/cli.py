@@ -301,33 +301,43 @@ def index(name: Optional[str] = typer.Argument(None, help="Repository name (defa
     s = _require_settings()
     repos = list_repos() if all_repos else [_require_repo(name)]
     ensure_services(s)
-    rc = 0
-    for r in repos:
-        rc = _index(s, r, clear) or rc
-    raise typer.Exit(rc)
+    codes = [_index(s, r, clear) for r in repos]
+    raise typer.Exit(combine_index_exit_codes(codes))
+
+
+def combine_index_exit_codes(codes) -> int:
+    """Combine per-repo indexer exit codes for ``index --all``.
+
+    The first non-75 error wins. If every failure was a busy lock (75),
+    return 75. If every run succeeded, return 0.
+    """
+    from hybrid_code_rag_mcp.index_lock import EXIT_LOCKED
+
+    for code in codes:
+        if int(code) not in (0, EXIT_LOCKED):
+            return int(code)
+    if any(int(code) == EXIT_LOCKED for code in codes):
+        return EXIT_LOCKED
+    return 0
 
 
 def _index(s: Settings, r: Repo, clear: bool) -> int:
-    from hybrid_code_rag_mcp.index_lock import EXIT_LOCKED, IndexLocked, acquire_repo_lock, held_env
+    from hybrid_code_rag_mcp.index_lock import EXIT_LOCKED, lock_path_for_repo
     from hybrid_code_rag_mcp.progress import run_index
 
     cfg = configgen.write_config(s, r)
-    try:
-        lock = acquire_repo_lock(s, r)
-    except IndexLocked as exc:
-        console.print(f"[red]✖ {exc}[/]")
-        return EXIT_LOCKED
     flags = ["--verbose"] + (["--clear", "--yes"] if clear else [])
     log = paths.logs_dir() / f"index-{r.name}-{time.strftime('%Y%m%d-%H%M%S')}.log"
     console.print(f"\n[bold]Indexing {r.name}[/]  [dim]({r.path})[/]")
     t0 = time.time()
-    try:
-        rc, prog = run_index(engine.indexer_cmd(cfg, *flags),
-                             engine.child_env(paths.home(), held_env(s, r)),
-                             str(engine.engine_root()), log, console)
-    finally:
-        if lock is not None:
-            lock.release()
+    rc, prog = run_index(engine.indexer_cmd(cfg, *flags), engine.child_env(paths.home()),
+                         str(engine.engine_root()), log, console)
+    if rc == EXIT_LOCKED:
+        console.print(
+            f"[red]✖ already being indexed[/]  "
+            f"[dim](exit {EXIT_LOCKED}, lock {lock_path_for_repo(s, r)})[/]"
+        )
+        return EXIT_LOCKED
     if rc != 0:
         console.print(f"[red]✖ indexing failed (exit {rc}). Log: {log}[/]")
         for line in prog.errors[-5:]:

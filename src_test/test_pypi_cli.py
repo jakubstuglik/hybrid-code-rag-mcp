@@ -317,95 +317,87 @@ def test_onnx_warning_quotes_measured_numbers():
     assert f"{perf.ONNX_CPU_CHUNKS_PER_S:g}" in text and "install Docker" in text
     assert perf.ONNX_CPU_CHUNKS_PER_S > 0 and perf.TEI_CPU_CHUNKS_PER_S > 0
 
-def test_collection_lock_is_exclusive_across_processes(home, git_repo, monkeypatch):
-    from hybrid_code_rag_mcp import detect
-    from hybrid_code_rag_mcp.index_lock import (
-        IndexLocked, acquire_repo_lock, lock_path_for_repo,
-    )
+def test_combine_index_exit_codes_prefers_real_errors_over_75():
+    from hybrid_code_rag_mcp.cli import combine_index_exit_codes
 
-    monkeypatch.setattr(detect, "hardware", lambda check_docker=True: detect.Hardware(cpu_threads=8, ram_gb=16.0))
-    res = CliRunner().invoke(__import__("hybrid_code_rag_mcp.cli", fromlist=["app"]).app,
-                             ["setup", "--repo", str(git_repo), "--yes", "--no-index"])
-    assert res.exit_code == 0, res.output
-    s = load_settings()
-    r = load_repo("my-app")
-    assert lock_path_for_repo(s, r).name == "index.lock"
-    script = (
-        "import sys, time\n"
-        "from hybrid_code_rag_mcp.settings import load_settings, load_repo\n"
-        "from hybrid_code_rag_mcp.index_lock import acquire_repo_lock\n"
-        "lock = acquire_repo_lock(load_settings(), load_repo('my-app'))\n"
-        "sys.stdout.write('held\\n')\n"
-        "sys.stdout.flush()\n"
-        "time.sleep(30)\n"
-        "lock.release()\n"
-    )
-    env = os.environ.copy()
-    env["HCR_HOME"] = str(home)
-    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(Path(__file__).resolve().parents[1]), env.get("PYTHONPATH", "")]))
-    proc = subprocess.Popen([sys.executable, "-c", script], env=env,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    try:
-        line = proc.stdout.readline()
-        assert line.strip() == "held", (line, proc.stderr.read())
-        with pytest.raises(IndexLocked, match="already being indexed"):
-            acquire_repo_lock(s, r)
-    finally:
-        proc.kill()
-        proc.wait(timeout=10)
-        if proc.stdout:
-            proc.stdout.close()
-        if proc.stderr:
-            proc.stderr.close()
-    last = None
-    lock = None
-    for _ in range(50):
-        try:
-            lock = acquire_repo_lock(s, r)
-            break
-        except IndexLocked as exc:
-            last = exc
-            time.sleep(0.1)
-    assert lock is not None, last
-    lock.release()
+    assert combine_index_exit_codes([75, 1]) == 1
+    assert combine_index_exit_codes([1, 75]) == 1
+    assert combine_index_exit_codes([75, 75]) == 75
+    assert combine_index_exit_codes([0, 75]) == 75
+    assert combine_index_exit_codes([0, 0]) == 0
+    assert combine_index_exit_codes([75, 2, 1]) == 2
+    assert combine_index_exit_codes([]) == 0
 
 
-def test_cli_index_exits_when_collection_is_locked(home, git_repo, monkeypatch):
+def test_index_all_return_code_precedence(home, git_repo, monkeypatch, tmp_path):
     from hybrid_code_rag_mcp import cli, detect
-    from hybrid_code_rag_mcp.index_lock import EXIT_LOCKED, acquire_repo_lock, held_env
 
     monkeypatch.setattr(detect, "hardware", lambda check_docker=True: detect.Hardware(cpu_threads=8, ram_gb=16.0))
     runner = CliRunner()
     res = runner.invoke(cli.app, ["setup", "--repo", str(git_repo), "--yes", "--no-index"])
     assert res.exit_code == 0, res.output
-    called = []
-    seen_env = []
-
-    def fake_run(cmd, env, *a, **k):
-        seen_env.append(dict(env or {}))
-        called.append(1)
-        return (0, types.SimpleNamespace(errors=[], total_points=0))
-
+    other = tmp_path / "other-app"
+    other.mkdir()
+    (other / "f.py").write_text("x = 1\n", encoding="utf-8")
+    res = runner.invoke(cli.app, ["add", str(other), "--yes", "--no-index"])
+    assert res.exit_code == 0, res.output
     monkeypatch.setattr(cli, "ensure_services", lambda s: None)
-    monkeypatch.setattr("hybrid_code_rag_mcp.progress.run_index", fake_run)
+
+    def run_case(codes, expected):
+        queue = list(codes)
+        monkeypatch.setattr(cli, "_index", lambda *a, **k: queue.pop(0))
+        result = runner.invoke(cli.app, ["index", "--all"])
+        assert result.exit_code == expected, (codes, result.output)
+
+    run_case([75, 1], 1)
+    run_case([1, 75], 1)
+    run_case([75, 75], 75)
+    run_case([0, 75], 75)
+    run_case([0, 0], 0)
+
+
+def test_cli_index_exits_75_when_another_writer_holds_the_lock(home, git_repo, monkeypatch):
+    """CLI vs a manual/foreign holder: the child index_rag exits 75, CLI maps it."""
+    from hybrid_code_rag_mcp import cli, detect
+    from hybrid_code_rag_mcp.index_lock import EXIT_LOCKED, guard_lock_class, lock_path_for_repo
+
+    monkeypatch.setattr(detect, "hardware", lambda check_docker=True: detect.Hardware(cpu_threads=8, ram_gb=16.0))
+    runner = CliRunner()
+    res = runner.invoke(cli.app, ["setup", "--repo", str(git_repo), "--yes", "--no-index",
+                                  "--qdrant-port", "16999"])
+    assert res.exit_code == 0, res.output
+    monkeypatch.setattr(cli, "ensure_services", lambda s: None)
     s = load_settings()
     r = load_repo("my-app")
-    lock = acquire_repo_lock(s, r)
+    holder = guard_lock_class()(lock_path_for_repo(s, r))
+    assert holder.acquire(timeout_s=0)
     try:
         res = runner.invoke(cli.app, ["index", "my-app"])
     finally:
-        lock.release()
-    assert res.exit_code == EXIT_LOCKED
-    assert "already being indexed" in (res.output or "") + (res.stderr or "")
-    assert called == []
+        holder.release()
+    text = (res.output or "") + (res.stderr or "")
+    assert res.exit_code == EXIT_LOCKED, text
+    assert "already being indexed" in text
+    assert "index.lock" in text
 
-    # Once the lock is free the CLI must pass HCR_INDEX_LOCK_HELD to the child.
-    res = runner.invoke(cli.app, ["index", "my-app"])
+
+def test_cli_index_does_not_self_block(home, git_repo, monkeypatch):
+    """The CLI does not pre-acquire the lock, so its own child is not rejected with 75."""
+    from hybrid_code_rag_mcp import cli, detect
+    from hybrid_code_rag_mcp.index_lock import EXIT_LOCKED
+
+    monkeypatch.setattr(detect, "hardware", lambda check_docker=True: detect.Hardware(cpu_threads=8, ram_gb=16.0))
+    runner = CliRunner()
+    res = runner.invoke(cli.app, ["setup", "--repo", str(git_repo), "--yes", "--no-index",
+                                  "--qdrant-port", "16999"])
     assert res.exit_code == 0, res.output
-    assert called == [1]
-    marker = held_env(s, r)
-    for key, value in marker.items():
-        assert seen_env[0][key] == value
+    monkeypatch.setattr(cli, "ensure_services", lambda s: None)
+    res = runner.invoke(cli.app, ["index", "my-app"])
+    text = (res.output or "") + (res.stderr or "")
+    assert res.exit_code != EXIT_LOCKED, text
+    assert "already being indexed" not in text
+    # Nothing is listening on the test Qdrant port; the child must get past the lock.
+    assert res.exit_code != 0
 
 
 def test_cli_and_manual_locks_are_the_same_file(home, git_repo, monkeypatch):

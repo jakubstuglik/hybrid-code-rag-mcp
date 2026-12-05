@@ -4368,9 +4368,8 @@ if args.dry_run:
 
 # Write runs (and --calculate-histogram, which writes into the index
 # directory) take an exclusive per-index lock (see shared.index_write_lock).
+# This process is the sole owner of that lock: it holds it until exit.
 # --dry-run, --help and --version never reach here.
-# When the parent CLI already holds the same lock it sets HCR_INDEX_LOCK_HELD
-# to that path; we skip acquiring only after verifying the parent PID.
 from shared.index_write_lock import EXIT_LOCKED, IndexLocked, acquire_write_lock
 
 _index_lock = None

@@ -1,18 +1,18 @@
 # Copyright 2025-2026 Jakub Stuglik
 # SPDX-License-Identifier: Apache-2.0
-"""CLI access to the engine's per-index write lock.
+"""CLI helpers for the engine's per-index write lock.
 
 The lock file lives at ``{config.get_index_path()}/index.lock`` (see
-``shared.index_write_lock``). Classic ``python src/index_rag.py`` uses the
-same path, so the CLI and a manual indexer cannot write one collection at
-the same time. The CLI sets ``HCR_INDEX_LOCK_HELD`` to that path in the
-indexer subprocess so the child does not deadlock with this process.
+``shared.index_write_lock``). Classic ``python src/index_rag.py`` is the
+sole owner of that lock. This module only computes the path (for
+messages) and re-exports the exit code; the CLI does not acquire it.
 """
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path
+
 from hybrid_code_rag_mcp import configgen, engine
 from hybrid_code_rag_mcp.settings import Repo, Settings
 
@@ -42,26 +42,9 @@ def _index_path(settings: Settings, repo: Repo) -> Path:
 
 
 def lock_path_for_repo(settings: Settings, repo: Repo) -> Path:
-    """Lock file the CLI and ``index_rag`` share for *repo*."""
+    """Lock file ``index_rag`` uses for *repo* (computed, the file is not touched)."""
     return _engine_lock().lock_path_for_index(_index_path(settings, repo))
 
 
-def acquire_repo_lock(settings: Settings, repo: Repo, timeout_s: float = 0.0):
-    """Acquire the write lock for *repo*, or raise ``IndexLocked``."""
-    lock_mod = _engine_lock()
-    collection = str(configgen.config_values(settings, repo)["COLLECTION_NAME"])
-    return lock_mod.acquire_for_index(
-        _index_path(settings, repo), collection, timeout_s
-    )
-
-
-def held_env(settings: Settings, repo: Repo) -> dict:
-    """Environment marker passed to the indexer subprocess."""
-    lock_mod = _engine_lock()
-    return {lock_mod.LOCK_ENV: str(lock_path_for_repo(settings, repo))}
-
-
 # Re-exported from the engine module (loaded from the bundled or checkout tree).
-IndexLocked = _engine_lock().IndexLocked
-LOCK_ENV = _engine_lock().LOCK_ENV
 EXIT_LOCKED = _engine_lock().EXIT_LOCKED

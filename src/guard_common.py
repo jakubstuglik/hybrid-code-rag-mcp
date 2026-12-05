@@ -335,26 +335,6 @@ def read_lock_pid(path: Path) -> int | None:
     return None
 
 
-def probe_lock_held(path: Path) -> bool:
-    """Non-blocking: True if another process currently holds the lock.
-
-    Opens the existing file and tries ``LOCK_NB`` / ``LK_NBLCK`` on the
-    first byte without reading it. Does not create the file.
-    """
-    try:
-        fd = _os_open(path, os.O_RDWR)
-    except OSError:
-        return False
-    fh = os.fdopen(fd, "r+b", buffering=0)
-    try:
-        if _try_lock(fh):
-            _unlock(fh)
-            return False
-        return True
-    finally:
-        fh.close()
-
-
 def _write_holder_pid(fh) -> None:
     """Write a padding lock-byte and then this process's PID."""
     payload = b"\n" + str(os.getpid()).encode("ascii") + b"\n"

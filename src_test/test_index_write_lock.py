@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Per-index write lock taken by index_rag.py (and shared with the CLI)."""
+"""Per-index write lock taken by the index_rag.py process that writes."""
 
 from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -20,11 +21,9 @@ if str(_SRC) not in sys.path:
 from guard_common import read_lock_pid  # noqa: E402
 from shared.index_write_lock import (  # noqa: E402
     EXIT_LOCKED,
-    LOCK_ENV,
     IndexLocked,
     acquire_for_index,
     acquire_write_lock,
-    held_by_parent,
     lock_path_for,
     lock_path_for_index,
 )
@@ -48,6 +47,7 @@ def test_lock_path_is_derived_from_index_dir_not_hcr_home(tmp_path, monkeypatch)
     assert path == Path(cfg.get_index_path()) / "index.lock"
     assert "HCR_HOME" not in str(path)
     assert path.parent == Path(cfg.get_index_path())
+    assert lock_path_for_index(path.parent) == path
 
 
 def test_manual_vs_manual_lock_is_exclusive(tmp_path):
@@ -74,63 +74,18 @@ def test_holder_pid_is_readable_while_the_lock_is_held(tmp_path):
         lock.release()
 
 
-def test_spoofed_marker_without_a_holder_still_takes_the_lock(tmp_path):
+def test_marker_env_is_ignored_by_acquire(tmp_path, monkeypatch):
+    """HCR_INDEX_LOCK_HELD is not a skip token; the caller still takes or waits."""
     cfg = _cfg(tmp_path)
     path = lock_path_for(cfg)
-    # Marker set, but nobody holds the lock: take it, do not skip.
-    lock = acquire_write_lock(cfg, env={LOCK_ENV: str(path)})
-    assert lock is not None
-    assert read_lock_pid(path) == os.getpid()
-    lock.release()
-
-
-def test_spoofed_marker_while_a_foreign_process_holds_the_lock(tmp_path):
-    cfg = _cfg(tmp_path)
-    path = lock_path_for(cfg)
-    foreign = acquire_write_lock(cfg)
+    monkeypatch.setenv("HCR_INDEX_LOCK_HELD", str(path))
+    lock = acquire_write_lock(cfg)
     try:
-        # Same process is not the parent of itself; the marker must not skip.
+        assert read_lock_pid(path) == os.getpid()
         with pytest.raises(IndexLocked, match="already being indexed"):
-            acquire_write_lock(cfg, env={LOCK_ENV: str(path)})
-    finally:
-        foreign.release()
-
-
-def test_genuine_parent_marker_does_not_self_block(tmp_path):
-    cfg = _cfg(tmp_path)
-    path = lock_path_for(cfg)
-    parent = acquire_write_lock(cfg)
-    script = (
-        "import sys\n"
-        f"sys.path.insert(0, {str(_SRC)!r})\n"
-        "from pathlib import Path\n"
-        "from shared.index_write_lock import acquire_for_index\n"
-        f"lock = acquire_for_index(Path({str(path.parent)!r}), 'unit_collection')\n"
-        "print('skipped' if lock is None else 'taken')\n"
-    )
-    env = os.environ.copy()
-    env["PYTHONPATH"] = os.pathsep.join(
-        filter(None, [str(_SRC), str(REPO), env.get("PYTHONPATH", "")])
-    )
-    env[LOCK_ENV] = str(path)
-    try:
-        assert held_by_parent(path, env={LOCK_ENV: str(path)})
-        proc = subprocess.run(
-            [sys.executable, "-c", script],
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=15,
-        )
-        assert proc.returncode == 0, proc.stderr
-        assert proc.stdout.strip() == "skipped"
-        with pytest.raises(IndexLocked):
-            acquire_write_lock(cfg, env={LOCK_ENV: str(tmp_path / "wrong.lock")})
-        with pytest.raises(IndexLocked):
             acquire_write_lock(cfg)
     finally:
-        parent.release()
+        lock.release()
 
 
 def test_lock_is_released_after_holder_is_killed(tmp_path):
@@ -170,9 +125,14 @@ def test_lock_is_released_after_holder_is_killed(tmp_path):
             proc.stderr.close()
     # Windows releases msvcrt locks when the process handle is fully
     # torn down; wait briefly rather than assuming it is instant.
+    _assert_lock_free(cfg)
+
+
+def _assert_lock_free(cfg, timeout_s=5.0):
     last = None
     lock = None
-    for _ in range(50):
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
         try:
             lock = acquire_write_lock(cfg)
             break
@@ -198,6 +158,7 @@ def _clone_env(clone: Path) -> dict:
     env = os.environ.copy()
     env["PYTHONPATH"] = os.pathsep.join([str(clone), str(clone / "src")])
     env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     return env
 
@@ -223,7 +184,7 @@ def _write_classic_config(clone: Path) -> Path:
 
 def _index_rag(clone: Path, *args: str, env: dict | None = None, timeout: float = 60.0):
     return subprocess.run(
-        [sys.executable, str(Path("src") / "index_rag.py"), *args],
+        [sys.executable, "-u", str(Path("src") / "index_rag.py"), *args],
         cwd=clone,
         env=env or _clone_env(clone),
         capture_output=True,
@@ -231,6 +192,26 @@ def _index_rag(clone: Path, *args: str, env: dict | None = None, timeout: float 
         check=False,
         timeout=timeout,
     )
+
+
+def _classic_lock_path(clone: Path, cfg_dir: Path) -> Path:
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import config_loader\n"
+            "from shared.index_write_lock import lock_path_for\n"
+            f"cfg = config_loader.get_config(config_path={str(cfg_dir)!r})\n"
+            "print(lock_path_for(cfg))\n",
+        ],
+        cwd=clone,
+        env=_clone_env(clone),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert probe.returncode == 0, probe.stderr
+    return Path(probe.stdout.strip())
 
 
 def _hold_classic_lock(clone: Path, cfg_dir: Path):
@@ -262,6 +243,64 @@ def _hold_classic_lock(clone: Path, cfg_dir: Path):
     return proc
 
 
+_STALL_NEEDLE = "atexit.register(_release_index_lock)\n"
+_STALL_INSERT = (
+    _STALL_NEEDLE
+    + "from pathlib import Path as _hcr_held_p\n"
+    + "_hcr_held_p(str(_index_lock.path) + '.held').write_text('1', encoding='utf-8')\n"
+    + "import time as _hcr_stall\n"
+    + "_hcr_stall.sleep(60)\n"
+)
+
+
+def _stall_after_lock(clone: Path) -> None:
+    path = clone / "src" / "index_rag.py"
+    text = path.read_text(encoding="utf-8")
+    if text.count(_STALL_NEEDLE) != 1:
+        raise AssertionError("expected exactly one atexit.register(_release_index_lock)")
+    path.write_text(text.replace(_STALL_NEEDLE, _STALL_INSERT, 1), encoding="utf-8")
+
+
+def _popen_index_rag(clone: Path, *args: str, env: dict | None = None, log_name: str = "writer.log"):
+    log_path = clone / log_name
+    fh = open(log_path, "w", encoding="utf-8")
+    proc = subprocess.Popen(
+        [sys.executable, "-u", str(Path("src") / "index_rag.py"), *args],
+        cwd=clone,
+        env=env or _clone_env(clone),
+        stdout=fh,
+        stderr=subprocess.STDOUT,
+    )
+    return proc, log_path, fh
+
+
+def _wait_held_sidecar(lock_path: Path, proc, log_path: Path, timeout: float = 30.0) -> None:
+    marker = Path(str(lock_path) + ".held")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if marker.is_file():
+            return
+        if proc.poll() is not None:
+            text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
+            raise AssertionError(
+                f"writer exited {proc.returncode} before holding the lock:\n{text}"
+            )
+        time.sleep(0.05)
+    text = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
+    raise AssertionError(f"timed out waiting for {marker}:\n{text}")
+
+
+def _stop(proc, fh=None, timeout=10):
+    if proc.poll() is None:
+        proc.kill()
+        proc.wait(timeout=timeout)
+    if fh is not None:
+        try:
+            fh.close()
+        except OSError:
+            pass
+
+
 def test_manual_index_rag_exits_when_the_same_lock_is_held(tmp_path):
     clone = _clone_tree(tmp_path / "clone")
     cfg_dir = _write_classic_config(clone)
@@ -275,6 +314,103 @@ def test_manual_index_rag_exits_when_the_same_lock_is_held(tmp_path):
     assert proc.returncode == EXIT_LOCKED
     assert "already being indexed" in text
     assert "index.lock" in text
+
+
+def test_two_concurrent_index_rag_writers_second_exits_75(tmp_path):
+    clone = _clone_tree(tmp_path / "clone")
+    _stall_after_lock(clone)
+    cfg_dir = _write_classic_config(clone)
+    lock_path = _classic_lock_path(clone, cfg_dir)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    first, log_path, fh = _popen_index_rag(clone, "--config", str(cfg_dir), "--yes")
+    try:
+        _wait_held_sidecar(lock_path, first, log_path)
+        second = _index_rag(clone, "--config", str(cfg_dir), "--yes")
+        text = (second.stdout or "") + (second.stderr or "")
+        assert second.returncode == EXIT_LOCKED, text
+        assert "already being indexed" in text
+        assert first.poll() is None
+    finally:
+        _stop(first, fh)
+
+
+def test_killing_cli_like_parent_leaves_the_child_holding_the_lock(tmp_path):
+    """The CLI is only a launcher. Killing it must not drop the child's lock."""
+    clone = _clone_tree(tmp_path / "clone")
+    _stall_after_lock(clone)
+    cfg_dir = _write_classic_config(clone)
+    lock_path = _classic_lock_path(clone, cfg_dir)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    env = _clone_env(clone)
+    script = (
+        "import os, subprocess, sys\n"
+        "from pathlib import Path\n"
+        "child = subprocess.Popen(\n"
+        f"    [sys.executable, '-u', str(Path('src') / 'index_rag.py'), "
+        f"'--config', {str(cfg_dir)!r}, '--yes'],\n"
+        "    cwd=os.getcwd(), env=os.environ,\n"
+        ")\n"
+        "sys.stdout.write(f'child {child.pid}\\n')\n"
+        "sys.stdout.flush()\n"
+        "sys.exit(child.wait())\n"
+    )
+    parent = subprocess.Popen(
+        [sys.executable, "-u", "-c", script],
+        cwd=clone,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    child_pid = None
+    try:
+        line = parent.stdout.readline()
+        assert line.startswith("child "), (line, parent.stderr.read() if parent.poll() is not None else "")
+        child_pid = int(line.split()[1])
+        marker = Path(str(lock_path) + ".held")
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not marker.is_file():
+            if parent.poll() is not None:
+                err = (parent.stdout.read() or "") + (parent.stderr.read() or "")
+                raise AssertionError(f"parent exited {parent.returncode} before the child held the lock: {err}")
+            time.sleep(0.05)
+        assert marker.is_file(), "child never created the held-lock sidecar"
+        parent.kill()
+        parent.wait(timeout=10)
+        second = _index_rag(clone, "--config", str(cfg_dir), "--yes")
+        text = (second.stdout or "") + (second.stderr or "")
+        assert second.returncode == EXIT_LOCKED, text
+        assert "already being indexed" in text
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+            parent.wait(timeout=10)
+        if child_pid is not None:
+            try:
+                os.kill(child_pid, signal.SIGTERM)
+            except OSError:
+                pass
+    cfg = type("C", (), {
+        "COLLECTION_NAME": "classic_demo",
+        "get_index_path": staticmethod(lambda: str(lock_path.parent)),
+    })()
+    _assert_lock_free(cfg)
+
+
+def test_marker_env_is_ignored_by_index_rag_when_the_lock_is_held(tmp_path):
+    clone = _clone_tree(tmp_path / "clone")
+    cfg_dir = _write_classic_config(clone)
+    holder = _hold_classic_lock(clone, cfg_dir)
+    try:
+        env = _clone_env(clone)
+        env["HCR_INDEX_LOCK_HELD"] = str(_classic_lock_path(clone, cfg_dir))
+        proc = _index_rag(clone, "--config", str(cfg_dir), "--yes", env=env)
+    finally:
+        holder.kill()
+        holder.wait(timeout=10)
+    text = (proc.stdout or "") + (proc.stderr or "")
+    assert proc.returncode == EXIT_LOCKED
+    assert "already being indexed" in text
 
 
 def test_dry_run_and_help_take_no_lock(tmp_path):
@@ -294,79 +430,6 @@ def test_dry_run_and_help_take_no_lock(tmp_path):
     assert "already being indexed" not in dry_text
     assert "unrecognized arguments" not in dry_text.lower()
     assert dry.returncode != 2
-
-
-def test_spoofed_marker_on_index_rag_while_foreign_holder_exits_75(tmp_path):
-    """HCR_INDEX_LOCK_HELD pointing at a lock held by a non-parent is ignored."""
-    clone = _clone_tree(tmp_path / "clone")
-    cfg_dir = _write_classic_config(clone)
-    holder = _hold_classic_lock(clone, cfg_dir)
-    try:
-        env = _clone_env(clone)
-        probe = subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                "import config_loader\n"
-                "from shared.index_write_lock import lock_path_for\n"
-                f"cfg = config_loader.get_config(config_path={str(cfg_dir)!r})\n"
-                "print(lock_path_for(cfg))\n",
-            ],
-            cwd=clone,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert probe.returncode == 0, probe.stderr
-        env[LOCK_ENV] = probe.stdout.strip()
-        proc = _index_rag(clone, "--config", str(cfg_dir), "--yes", env=env)
-    finally:
-        holder.kill()
-        holder.wait(timeout=10)
-    text = (proc.stdout or "") + (proc.stderr or "")
-    assert proc.returncode == EXIT_LOCKED
-    assert "already being indexed" in text
-
-
-def test_genuine_cli_child_index_rag_does_not_self_block(tmp_path):
-    """Parent holds the lock and spawns index_rag with a matching marker."""
-    clone = _clone_tree(tmp_path / "clone")
-    cfg_dir = _write_classic_config(clone)
-    env = _clone_env(clone)
-    script = (
-        "import config_loader, os, subprocess, sys\n"
-        "from pathlib import Path\n"
-        "from shared.index_write_lock import LOCK_ENV, acquire_write_lock, lock_path_for\n"
-        f"cfg = config_loader.get_config(config_path={str(cfg_dir)!r})\n"
-        "lock = acquire_write_lock(cfg)\n"
-        "env = os.environ.copy()\n"
-        "env[LOCK_ENV] = str(lock_path_for(cfg))\n"
-        "try:\n"
-        "    proc = subprocess.run(\n"
-        f"        [sys.executable, str(Path('src') / 'index_rag.py'), '--config', {str(cfg_dir)!r}, '--yes'],\n"
-        "        cwd=os.getcwd(), env=env, capture_output=True, text=True, timeout=60,\n"
-        "    )\n"
-        "    sys.stdout.write(proc.stdout or '')\n"
-        "    sys.stderr.write(proc.stderr or '')\n"
-        "    sys.exit(proc.returncode)\n"
-        "finally:\n"
-        "    lock.release()\n"
-    )
-    proc = subprocess.run(
-        [sys.executable, "-c", script],
-        cwd=clone,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=70,
-    )
-    text = (proc.stdout or "") + (proc.stderr or "")
-    assert "already being indexed" not in text, text
-    # No Qdrant is listening; the child must get past the lock to that check.
-    assert proc.returncode != 0 and proc.returncode != EXIT_LOCKED
-    assert "Qdrant" in text or "qdrant" in text.lower() or "Cannot proceed" in text or "not available" in text.lower()
 
 
 def test_refresh_guard_does_not_deadlock_with_the_write_lock(tmp_path):
@@ -412,7 +475,6 @@ def test_refresh_guard_does_not_deadlock_with_the_write_lock(tmp_path):
 def test_log_to_file_does_not_write_when_the_lock_is_busy(tmp_path):
     clone = _clone_tree(tmp_path / "clone")
     cfg_dir = _write_classic_config(clone)
-    # Discover the index dir the same way index_rag would.
     probe = subprocess.run(
         [
             sys.executable,

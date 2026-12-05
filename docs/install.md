@@ -242,11 +242,12 @@ Qdrant problem). `--dry-run`, `--help` and `--version` take no lock.
 `--calculate-histogram` and `--log-to-file` write under the index path,
 so they run after the lock is acquired.
 
-The installable CLI uses the same lock file and the same exit 75. It
-sets `HCR_INDEX_LOCK_HELD` to that path in the indexer subprocess so the
-child does not deadlock with its parent. The child honours the marker only when the lock file PID is its parent
-(or an ancestor, so a Windows venv launcher in between still counts)
-and the lock is actually held; a spoofed or stale marker is ignored.
+The sole owner of the lock is the `index_rag.py` process that writes.
+The installable CLI does not hold the lock: it starts that process and
+maps exit 75 to "already being indexed". If the CLI process is killed,
+the lock stays with the still-running indexer until that writer exits.
+`index --all` returns the first non-75 error, or 75 if every failure was
+a busy lock, or 0 if every repository succeeded.
 
 `src/refresh_guard.py` (cron) starts the indexer and returns its exit
 code, including 75. Exit 75 is a temporary failure: the guard does not
