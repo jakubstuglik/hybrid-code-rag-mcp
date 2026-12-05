@@ -1,8 +1,11 @@
 """Tests for the installable front end (hybrid_code_rag_mcp) and the ONNX backend."""
 
 import json
+import os
+import socket
 import subprocess
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -249,6 +252,7 @@ def test_qdrant_start_binds_loopback_only(home, monkeypatch):
     seen = {}
     monkeypatch.setattr(qdrant_bin, "healthy", lambda h, p, timeout=2.0: bool(seen))
     monkeypatch.setattr(qdrant_bin, "port_in_use", lambda h, p: False)
+    monkeypatch.setattr(qdrant_bin, "_docker_published_http_port", lambda: None)
     monkeypatch.setattr(qdrant_bin, "download", lambda progress=None: Path("qdrant"))
 
     class _P:
@@ -312,3 +316,94 @@ def test_onnx_warning_quotes_measured_numbers():
     text = cli.onnx_warning(docker_present=False)
     assert f"{perf.ONNX_CPU_CHUNKS_PER_S:g}" in text and "install Docker" in text
     assert perf.ONNX_CPU_CHUNKS_PER_S > 0 and perf.TEI_CPU_CHUNKS_PER_S > 0
+
+def test_collection_lock_is_exclusive_across_processes(home):
+    from hybrid_code_rag_mcp.index_lock import IndexLocked, acquire_collection_lock, lock_path
+
+    assert lock_path("hcr_demo").is_relative_to(home) or str(lock_path("hcr_demo")).startswith(str(home))
+    script = (
+        "import sys, time\n"
+        "from hybrid_code_rag_mcp.index_lock import acquire_collection_lock\n"
+        "lock = acquire_collection_lock('hcr_demo')\n"
+        "sys.stdout.write('held\\n')\n"
+        "sys.stdout.flush()\n"
+        "time.sleep(30)\n"
+        "lock.release()\n"
+    )
+    env = os.environ.copy()
+    env["HCR_HOME"] = str(home)
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(Path(__file__).resolve().parents[1]), env.get("PYTHONPATH", "")]))
+    proc = subprocess.Popen([sys.executable, "-c", script], env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        line = proc.stdout.readline()
+        assert line.strip() == "held", (line, proc.stderr.read())
+        with pytest.raises(IndexLocked, match="already being indexed"):
+            acquire_collection_lock("hcr_demo")
+        other = acquire_collection_lock("hcr_other")
+        other.release()
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+    lock = acquire_collection_lock("hcr_demo")
+    lock.release()
+
+
+def test_cli_index_exits_when_collection_is_locked(home, git_repo, monkeypatch):
+    from hybrid_code_rag_mcp import cli, detect
+    from hybrid_code_rag_mcp.index_lock import acquire_collection_lock
+
+    monkeypatch.setattr(detect, "hardware", lambda check_docker=True: detect.Hardware(cpu_threads=8, ram_gb=16.0))
+    runner = CliRunner()
+    res = runner.invoke(cli.app, ["setup", "--repo", str(git_repo), "--yes", "--no-index"])
+    assert res.exit_code == 0, res.output
+    called = []
+    monkeypatch.setattr(cli, "ensure_services", lambda s: None)
+    monkeypatch.setattr("hybrid_code_rag_mcp.progress.run_index", lambda *a, **k: called.append(1) or (0, types.SimpleNamespace(errors=[], total_points=0)))
+    lock = acquire_collection_lock(paths.collection_name("my-app"))
+    try:
+        res = runner.invoke(cli.app, ["index", "my-app"])
+    finally:
+        lock.release()
+    assert res.exit_code == 1
+    assert "already being indexed" in (res.output or "") + (res.stderr or "")
+    assert called == []
+
+
+def test_qdrant_port_and_storage_never_claim_a_foreign_instance(home):
+    assert qdrant_bin.DEFAULT_HTTP_PORT == 16333
+    assert qdrant_bin.DEFAULT_GRPC_PORT == 16334
+    assert qdrant_bin.LISTEN_HOST == "127.0.0.1"
+    assert qdrant_bin.claimed_storage() == home / "qdrant-storage"
+    claim = qdrant_bin.validate_endpoints(16333, 16334)
+    assert claim.listen_host == "127.0.0.1" and claim.storage == paths.qdrant_storage() and not claim.reuse
+    with pytest.raises(qdrant_bin.ForeignInstanceError, match="storage"):
+        qdrant_bin.validate_endpoints(16333, 16334, home.parent / "someone-elses-qdrant")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(1)
+        port = sock.getsockname()[1]
+        with pytest.raises(qdrant_bin.ForeignInstanceError, match="already in use"):
+            qdrant_bin.validate_endpoints(port, port + 1)
+
+
+def test_qdrant_reuses_only_our_daemon(home, monkeypatch):
+    monkeypatch.setattr(qdrant_bin, "port_in_use", lambda h, p: p == 16333)
+    monkeypatch.setattr(qdrant_bin, "managed_http_port", lambda: 16333)
+    claim = qdrant_bin.validate_endpoints(16333, 16334)
+    assert claim.reuse is True
+    monkeypatch.setattr(qdrant_bin, "managed_http_port", lambda: None)
+    with pytest.raises(qdrant_bin.ForeignInstanceError, match="already in use"):
+        qdrant_bin.validate_endpoints(16333, 16334)
+
+
+def test_docker_qdrant_args_bind_loopback_and_our_storage(home, monkeypatch):
+    from hybrid_code_rag_mcp import docker_svc
+
+    monkeypatch.setattr(qdrant_bin, "port_in_use", lambda h, p: False)
+    args = docker_svc.qdrant_run_args(16333, 16334)
+    joined = " ".join(args)
+    assert docker_svc.QDRANT_CONTAINER in args
+    assert "127.0.0.1:16333:6333" in joined
+    assert "127.0.0.1:16334:6334" in joined
+    assert f"{paths.qdrant_storage()}:/qdrant/storage" in joined

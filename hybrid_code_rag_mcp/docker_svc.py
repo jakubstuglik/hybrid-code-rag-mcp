@@ -7,6 +7,7 @@ from __future__ import annotations
 import subprocess
 import time
 import urllib.request
+from pathlib import Path
 from typing import List, Optional
 
 from hybrid_code_rag_mcp import paths
@@ -71,21 +72,40 @@ def ensure_tei(image: str, port: int, model: str, gpu: Optional[int], memory: st
         raise RuntimeError(f"TEI did not become healthy on port {port}; see: docker logs {TEI_CONTAINER}")
 
 
+def qdrant_run_args(port: int, grpc_port: int, storage: Optional[str] = None) -> List[str]:
+    """docker run arguments: loopback ports, our storage, one container name."""
+    from hybrid_code_rag_mcp import qdrant_bin
+
+    vol = Path(storage).resolve() if storage else qdrant_bin.claimed_storage()
+    qdrant_bin.validate_endpoints(port, grpc_port, vol)
+    return ["run", "-d", "--name", QDRANT_CONTAINER,
+            "-p", f"{qdrant_bin.LISTEN_HOST}:{port}:6333",
+            "-p", f"{qdrant_bin.LISTEN_HOST}:{grpc_port}:6334",
+            "-v", f"{vol}:/qdrant/storage", "-e", "QDRANT__TELEMETRY_DISABLED=true",
+            QDRANT_IMAGE]
+
+
 def ensure_qdrant(port: int, grpc_port: int, wait_s: float = 60) -> None:
-    st = state(QDRANT_CONTAINER)
-    if st is None:
-        vol = paths.qdrant_storage()
+    from hybrid_code_rag_mcp import qdrant_bin
+
+    lock = qdrant_bin._hold_daemon_lock()
+    try:
+        claim = qdrant_bin.validate_endpoints(port, grpc_port)
+        if claim.reuse:
+            return
+        vol = claim.storage
         vol.mkdir(parents=True, exist_ok=True)
-        r = _docker(["run", "-d", "--name", QDRANT_CONTAINER,
-                     "-p", f"127.0.0.1:{port}:6333", "-p", f"127.0.0.1:{grpc_port}:6334",
-                     "-v", f"{vol}:/qdrant/storage", "-e", "QDRANT__TELEMETRY_DISABLED=true",
-                     QDRANT_IMAGE], timeout=900)
-        if r.returncode != 0:
-            raise RuntimeError(f"docker run failed: {r.stderr.strip()[:500]}")
-    elif st != "running":
-        _docker(["start", QDRANT_CONTAINER])
-    if not _wait(f"http://127.0.0.1:{port}/healthz", wait_s):
-        raise RuntimeError(f"Qdrant container not healthy on port {port}")
+        st = state(QDRANT_CONTAINER)
+        if st is None:
+            r = _docker(qdrant_run_args(port, grpc_port, vol), timeout=900)
+            if r.returncode != 0:
+                raise RuntimeError(f"docker run failed: {r.stderr.strip()[:500]}")
+        elif st != "running":
+            _docker(["start", QDRANT_CONTAINER])
+        if not _wait(f"http://{qdrant_bin.LISTEN_HOST}:{port}/healthz", wait_s):
+            raise RuntimeError(f"Qdrant container not healthy on port {port}")
+    finally:
+        lock.release()
 
 
 def stop(name: str) -> bool:

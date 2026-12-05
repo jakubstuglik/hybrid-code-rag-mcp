@@ -18,11 +18,15 @@ import time
 import urllib.request
 import zipfile
 from pathlib import Path
+from dataclasses import dataclass
 from typing import Callable, Optional
 
 from hybrid_code_rag_mcp import paths
 
 QDRANT_VERSION = "1.17.0"  # same pin as the Docker image in shared/docker_utils.py
+LISTEN_HOST = "127.0.0.1"
+DEFAULT_HTTP_PORT = 16333
+DEFAULT_GRPC_PORT = 16334
 _BASE = f"https://github.com/qdrant/qdrant/releases/download/v{QDRANT_VERSION}/"
 # sha256 digests published by GitHub for the v1.17.0 release assets.
 ASSETS = {
@@ -142,46 +146,192 @@ def status(port: int) -> dict:
     return info
 
 
+
+@dataclass
+class EndpointClaim:
+    """A port and storage pair that is safe for the managed Qdrant."""
+
+    listen_host: str
+    http_port: int
+    grpc_port: int
+    storage: Path
+    reuse: bool = False
+
+
+class ForeignInstanceError(RuntimeError):
+    """The requested port or storage already belongs to another Qdrant."""
+
+
+def claimed_storage() -> Path:
+    """Storage used by the managed daemon: always ``HCR_HOME/qdrant-storage``."""
+    return paths.qdrant_storage()
+
+
+def daemon_lock_path() -> Path:
+    return paths.home() / "qdrant.daemon.lock"
+
+
+def _pid_record() -> dict:
+    pf = _pid_file()
+    if not pf.exists():
+        return {}
+    try:
+        data = json.loads(pf.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _is_qdrant_pid(pid: int) -> bool:
+    try:
+        import psutil
+
+        return "qdrant" in psutil.Process(pid).name().lower()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def our_daemon_pid() -> Optional[int]:
+    """PID of the managed Qdrant if it is still alive, else None."""
+    pid = _pid_record().get("pid")
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    if not _pid_alive(pid) or not _is_qdrant_pid(pid):
+        return None
+    return pid
+
+
+def our_daemon_port() -> Optional[int]:
+    if our_daemon_pid() is None:
+        return None
+    try:
+        return int(_pid_record().get("port"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _docker_published_http_port() -> Optional[int]:
+    """HTTP host port of the managed Qdrant container, if it is running."""
+    try:
+        from hybrid_code_rag_mcp import docker_svc
+    except Exception:  # noqa: BLE001
+        return None
+    if docker_svc.state(docker_svc.QDRANT_CONTAINER) != "running":
+        return None
+    r = docker_svc._docker(
+        ["inspect", "--format",
+         '{{(index (index .NetworkSettings.Ports "6333/tcp") 0).HostPort}}',
+         docker_svc.QDRANT_CONTAINER],
+        timeout=20,
+    )
+    if r.returncode != 0:
+        return None
+    try:
+        return int((r.stdout or "").strip())
+    except ValueError:
+        return None
+
+
+def managed_http_port() -> Optional[int]:
+    """Port of the managed binary or Docker Qdrant, if one is already running."""
+    return our_daemon_port() or _docker_published_http_port()
+
+
+def validate_endpoints(http_port: int, grpc_port: int,
+                       storage: Optional[Path] = None) -> EndpointClaim:
+    """Accept a port/storage pair only when it cannot steal an existing instance.
+
+    Storage is always ``HCR_HOME/qdrant-storage`` (a path outside that
+    directory is rejected). A port that is already in use is accepted only
+    when the process is the managed daemon recorded in our pidfile.
+    """
+    wanted = (storage or claimed_storage()).resolve()
+    ours = claimed_storage().resolve()
+    if wanted != ours:
+        raise ForeignInstanceError(
+            f"refusing storage {wanted}; the managed Qdrant only uses {ours}"
+        )
+    host = LISTEN_HOST
+    running_port = managed_http_port()
+    http_busy = port_in_use(host, int(http_port))
+    grpc_busy = port_in_use(host, int(grpc_port))
+    if running_port is not None and running_port != int(http_port):
+        raise ForeignInstanceError(
+            f"a managed Qdrant is already running on {host}:{running_port} "
+            f"with storage {ours}; stop it first or use that port"
+        )
+    if http_busy or grpc_busy:
+        # Reuse only the managed binary or the managed Docker container.
+        if running_port == int(http_port):
+            return EndpointClaim(host, int(http_port), int(grpc_port), ours, reuse=True)
+        which = f"HTTP {http_port}" if http_busy else f"gRPC {grpc_port}"
+        raise ForeignInstanceError(
+            f"{which} on {host} is already in use by another process; "
+            f"set qdrant_port to a free port (default {DEFAULT_HTTP_PORT})"
+        )
+    return EndpointClaim(host, int(http_port), int(grpc_port), ours, reuse=False)
+
+
+def _hold_daemon_lock():
+    from hybrid_code_rag_mcp.index_lock import guard_lock_class
+
+    lock = guard_lock_class()(daemon_lock_path())
+    if not lock.acquire(timeout_s=30.0):
+        raise RuntimeError(
+            f"could not lock {daemon_lock_path()} (another process is starting Qdrant)"
+        )
+    return lock
+
+
 def start(port: int, grpc_port: int, wait_s: float = 60.0) -> int:
-    """Start the daemon (127.0.0.1 only) unless one is already healthy. Returns its pid (0 = foreign)."""
-    if healthy("127.0.0.1", port):
-        st = status(port)
-        return int(st["pid"] or 0)
-    if port_in_use("127.0.0.1", port):
-        raise RuntimeError(f"port {port} is busy but not a healthy Qdrant; pick another qdrant_port")
-    exe = download()
-    storage = paths.qdrant_storage()
-    storage.mkdir(parents=True, exist_ok=True)
-    (storage / "snapshots").mkdir(exist_ok=True)
-    logs = paths.logs_dir()
-    logs.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ)
-    env.update({
-        "QDRANT__SERVICE__HOST": "127.0.0.1",
-        "QDRANT__SERVICE__HTTP_PORT": str(port),
-        "QDRANT__SERVICE__GRPC_PORT": str(grpc_port),
-        "QDRANT__STORAGE__STORAGE_PATH": str(storage),
-        "QDRANT__STORAGE__SNAPSHOTS_PATH": str(storage / "snapshots"),
-        "QDRANT__TELEMETRY_DISABLED": "true",
-        "QDRANT__LOG_LEVEL": "WARN",
-    })
-    log = open(logs / "qdrant.log", "ab")
-    kwargs: dict = {"stdout": log, "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL,
-                    "cwd": str(storage.parent), "env": env}
-    if sys.platform == "win32":
-        kwargs["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED | NEW_GROUP | NO_WINDOW
-    else:
-        kwargs["start_new_session"] = True
-    proc = subprocess.Popen([str(exe)], **kwargs)
-    _pid_file().write_text(json.dumps({"pid": proc.pid, "port": port}), encoding="utf-8")
-    deadline = time.time() + wait_s
-    while time.time() < deadline:
-        if healthy("127.0.0.1", port):
-            return proc.pid
-        if proc.poll() is not None:
-            raise RuntimeError(f"Qdrant exited with code {proc.returncode}; see {logs / 'qdrant.log'}")
-        time.sleep(0.5)
-    raise RuntimeError(f"Qdrant did not become healthy on port {port} within {wait_s:.0f}s")
+    """Start the daemon (127.0.0.1 only) unless our managed one is already healthy.
+
+    Returns its pid. Never attaches to a Qdrant we did not start, and never
+    starts a second daemon against the same storage.
+    """
+    lock = _hold_daemon_lock()
+    try:
+        claim = validate_endpoints(port, grpc_port)
+        if claim.reuse:
+            return int(our_daemon_pid() or 0)
+        exe = download()
+        storage = claim.storage
+        storage.mkdir(parents=True, exist_ok=True)
+        (storage / "snapshots").mkdir(exist_ok=True)
+        logs = paths.logs_dir()
+        logs.mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ)
+        env.update({
+            "QDRANT__SERVICE__HOST": claim.listen_host,
+            "QDRANT__SERVICE__HTTP_PORT": str(claim.http_port),
+            "QDRANT__SERVICE__GRPC_PORT": str(claim.grpc_port),
+            "QDRANT__STORAGE__STORAGE_PATH": str(storage),
+            "QDRANT__STORAGE__SNAPSHOTS_PATH": str(storage / "snapshots"),
+            "QDRANT__TELEMETRY_DISABLED": "true",
+            "QDRANT__LOG_LEVEL": "WARN",
+        })
+        log = open(logs / "qdrant.log", "ab")
+        kwargs: dict = {"stdout": log, "stderr": subprocess.STDOUT, "stdin": subprocess.DEVNULL,
+                        "cwd": str(storage.parent), "env": env}
+        if sys.platform == "win32":
+            kwargs["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED | NEW_GROUP | NO_WINDOW
+        else:
+            kwargs["start_new_session"] = True
+        proc = subprocess.Popen([str(exe)], **kwargs)
+        _pid_file().write_text(json.dumps({"pid": proc.pid, "port": claim.http_port,
+                                           "storage": str(storage)}), encoding="utf-8")
+        deadline = time.time() + wait_s
+        while time.time() < deadline:
+            if healthy(claim.listen_host, claim.http_port):
+                return proc.pid
+            if proc.poll() is not None:
+                raise RuntimeError(f"Qdrant exited with code {proc.returncode}; see {logs / 'qdrant.log'}")
+            time.sleep(0.5)
+        raise RuntimeError(f"Qdrant did not become healthy on port {port} within {wait_s:.0f}s")
+    finally:
+        lock.release()
 
 
 def stop() -> bool:

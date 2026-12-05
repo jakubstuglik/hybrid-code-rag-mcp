@@ -250,7 +250,9 @@ def setup(
         console.print(f"\nIndex later with: [bold]hybrid-code-rag-mcp index {r.name}[/]")
     else:
         ensure_services(s)
-        _index(s, r, clear=False)
+        rc = _index(s, r, clear=False)
+        if rc:
+            raise typer.Exit(rc)
     _print_clients(r.name)
 
 
@@ -274,7 +276,9 @@ def add(path: Path = typer.Argument(..., help="Repository folder."),
     configgen.write_config(s, r)
     if not no_index:
         ensure_services(s)
-        _index(s, r, clear=False)
+        rc = _index(s, r, clear=False)
+        if rc:
+            raise typer.Exit(rc)
     _print_clients(r.name)
 
 
@@ -304,15 +308,25 @@ def index(name: Optional[str] = typer.Argument(None, help="Repository name (defa
 
 
 def _index(s: Settings, r: Repo, clear: bool) -> int:
+    from hybrid_code_rag_mcp.index_lock import IndexLocked, acquire_collection_lock
     from hybrid_code_rag_mcp.progress import run_index
 
     cfg = configgen.write_config(s, r)
+    collection = paths.collection_name(r.name)
+    try:
+        lock = acquire_collection_lock(collection)
+    except IndexLocked as exc:
+        console.print(f"[red]✖ {exc}[/]")
+        return 1
     flags = ["--verbose"] + (["--clear", "--yes"] if clear else [])
     log = paths.logs_dir() / f"index-{r.name}-{time.strftime('%Y%m%d-%H%M%S')}.log"
     console.print(f"\n[bold]Indexing {r.name}[/]  [dim]({r.path})[/]")
     t0 = time.time()
-    rc, prog = run_index(engine.indexer_cmd(cfg, *flags), engine.child_env(paths.home()),
-                         str(engine.engine_root()), log, console)
+    try:
+        rc, prog = run_index(engine.indexer_cmd(cfg, *flags), engine.child_env(paths.home()),
+                             str(engine.engine_root()), log, console)
+    finally:
+        lock.release()
     if rc != 0:
         console.print(f"[red]✖ indexing failed (exit {rc}). Log: {log}[/]")
         for line in prog.errors[-5:]:
