@@ -1,5 +1,81 @@
 # Quickstart
 
+## Step 0: install uv
+
+uv downloads its own Python, so you do not need a separate Python install.
+
+Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+Linux and macOS:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+Then open a **new terminal** and check that it worked:
+
+```text
+uvx --version
+```
+
+If you see `uvx : The term 'uvx' is not recognized` (PowerShell),
+`'uvx' is not recognized as an internal or external command` (CMD), or
+`uvx: command not found` (bash), uv is not on this terminal's `PATH`.
+Finish the install, open a new terminal, and run `uvx --version` again.
+
+### Alternatives: pipx and pip
+
+```text
+pipx install hybrid-code-rag-mcp
+# or
+pip install hybrid-code-rag-mcp
+```
+
+Then run `hybrid-code-rag-mcp setup` (and `add`, `index`, `serve`) without
+the `uvx` prefix. `python -m hybrid_code_rag_mcp setup` also works after
+`pip install`.
+
+## Install with uvx (recommended)
+
+After Step 0:
+
+```text
+uvx hybrid-code-rag-mcp setup
+```
+
+`setup` detects your hardware, indexes a repository, and prints an MCP
+client snippet. Then:
+
+```text
+uvx hybrid-code-rag-mcp add <path>
+uvx hybrid-code-rag-mcp index
+uvx hybrid-code-rag-mcp serve my-app
+```
+
+Full walkthrough, the Docker/TEI vs ONNX trade-off (with measured CPU
+numbers), and the classic clone workflow: [docs/install.md](docs/install.md).
+
+### Docker/TEI vs ONNX (CPU, measured)
+
+Measured on 2026-12-05 on a 24-core / 32-thread laptop CPU (no GPU used),
+embedding 1 513 chunks of this repository's `src/` and `docs/`:
+
+| | ONNX in-process (CPU) | TEI CPU in Docker |
+|---|---|---|
+| Throughput (1 024-token cap) | 2.6 chunks/s | 3.7 chunks/s |
+| Throughput (4 096-token cap) | 2.3 chunks/s (sample) | not measured |
+| Memory | 1.7 GB peak RSS (1 024 cap); 3.1–5 GB at 4 096 | 1.2 GB with a 4 GB cap and `--max-batch-tokens 1024`; ~13 GB uncapped with TEI defaults |
+| Query p50 / p95 | 21 / 25 ms | 31 / 56 ms |
+
+GPU numbers are not measured yet. `setup` proposes TEI in Docker when
+Docker is available, and ONNX otherwise.
+
+## Docker Compose sample
+
 Start a local Qdrant, a [Text Embeddings Inference](https://github.com/huggingface/text-embeddings-inference) server, and the hybrid-code-rag-mcp indexer plus MCP server with Docker Compose. It indexes a bundled sample ([ForgeCart](examples/quickstart/sample/), a tiny shopping-cart library) and leaves an MCP endpoint you can query. No Python virtualenv is required.
 
 The default dense model is [`jinaai/jina-embeddings-v2-base-code`](https://huggingface.co/jinaai/jina-embeddings-v2-base-code). BM25 always runs on CPU. With `--gpu` / `-Gpu`, the embedder runs on an NVIDIA GPU. A sourced measurement from one machine is at the end of this page.

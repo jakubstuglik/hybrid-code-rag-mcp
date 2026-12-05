@@ -1,5 +1,61 @@
 # Install with uv (`uvx hybrid-code-rag-mcp`)
 
+## Step 0: install uv
+
+uv downloads its own Python, so you do not need a separate Python install.
+
+Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+Linux and macOS:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+Then open a **new terminal** and check that it worked:
+
+```text
+uvx --version
+```
+
+### If `uvx` is missing
+
+The installer adds `uv` and `uvx` to your user path, but the terminal that
+ran the installer often does not see them yet. Open a new terminal and run
+`uvx --version` again.
+
+Typical errors and the fix (complete Step 0, then open a new terminal):
+
+- PowerShell: `uvx : The term 'uvx' is not recognized as the name of a cmdlet, function, script file, or operable program.`
+- CMD: `'uvx' is not recognized as an internal or external command, operable program or batch file.`
+- bash / zsh: `uvx: command not found`
+
+### Alternatives: pipx and pip
+
+If you already have Python 3.11–3.13 and prefer not to use uv:
+
+```text
+pipx install hybrid-code-rag-mcp
+# or
+pip install hybrid-code-rag-mcp
+```
+
+Those installs put the `hybrid-code-rag-mcp` command on your `PATH`. The
+commands are the same as with uvx, without the `uvx` prefix:
+
+```text
+hybrid-code-rag-mcp setup
+hybrid-code-rag-mcp add <path>
+hybrid-code-rag-mcp index
+hybrid-code-rag-mcp serve my-app
+```
+
+`python -m hybrid_code_rag_mcp setup` also works after `pip install`.
+
 `hybrid-code-rag-mcp` indexes a code repository into a local Qdrant
 (dense embeddings + BM25) and serves it to AI agents over MCP. This page
 covers the packaged install: no git clone, no Python config files.
@@ -144,10 +200,11 @@ memory from `psutil` RSS sampling (ONNX) and `docker stats` (TEI).
 
 GPU numbers are not measured yet.
 
-The collection provenance records the backend family (`onnx` or `tei`) and
-an embedding fingerprint. Switching engines on an existing index is checked
-by the fingerprint (cosine threshold `EMBEDDING_FINGERPRINT_MIN_COSINE`);
-if it fails, reindex with `index --clear`.
+The collection provenance records the backend family (`onnx`, `tei`,
+`pytorch` or `openai`) and an embedding fingerprint. Mixing backends on
+an existing collection is blocked (for example ONNX then TEI, or the
+reverse). Reindex with `index --clear`, or switch the config back to the
+original backend.
 
 ### NVIDIA GPU without Docker (ONNX on CUDA)
 
@@ -174,6 +231,8 @@ once so `uvx` picks up the new build.
 
 ## Troubleshooting
 
+- **`uvx` is not recognized / `command not found`**: uv is not installed,
+  or this terminal was opened before the install. See [Step 0](#step-0-install-uv).
 - **`Security Violation [pathsec.open]: refusing multiply-linked file`**:
   uv installs packages as hard links to its cache, and NLTK 3.10 refuses
   hard-linked data files. The CLI copies llama-index's bundled NLTK data to
