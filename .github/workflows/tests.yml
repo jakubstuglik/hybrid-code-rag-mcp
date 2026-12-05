@@ -1,0 +1,82 @@
+---
+# CI for unit and overlay tests. Most tests mock Docker/TEI or use an
+# in-memory Qdrant client (`QdrantClient(":memory:")`), so this workflow
+# does not start a Qdrant or TEI service — a service container would not
+# be exercised and would look more complete than the suite really is.
+#
+# Windows-first product, Linux-only CI on purpose (first version):
+# the automated tests are almost all OS-agnostic (pathlib, throwaway git
+# repos, mocks). ubuntu-latest is faster and cheaper, and gets a green
+# badge up sooner. A windows-latest job would mainly catch path, git, or
+# .gitattributes issues; add it later if you want, with fail-fast: false,
+# rather than blocking the first public workflow on a second runner.
+#
+# Live/manual script src_test/test_branch_roundtrip.py is ignored: it has
+# no pytest test_* functions but is collected by name and imports the
+# embedding stack, then talks to a real Qdrant/config when run as a
+# program.
+#
+# requirements.txt pins onnxruntime-gpu for local GPU machines. The
+# GitHub runner has no NVIDIA driver, so after the documented install we
+# swap in the CPU wheel of the same version so imports do not fail.
+#
+# Reader tests that look for private fixtures under test_sources/ (not
+# in this public tree) skip themselves.
+# test_determine_actions_integration.py skips when the sibling
+# sample_repo is absent.
+
+name: Tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: |
+          uv venv --python 3.12
+          # shellcheck disable=SC1091
+          source .venv/bin/activate
+          uv pip install -r requirements/requirements.txt \
+            -r requirements/requirements_dev.txt
+          uv pip uninstall -y onnxruntime-gpu
+          uv pip install "onnxruntime==1.24.3"
+
+      - name: Run src_test
+        run: |
+          # shellcheck disable=SC1091
+          source .venv/bin/activate
+          python -m pytest src_test \
+            --ignore=src_test/test_branch_roundtrip.py
+
+      - name: Run overlay tests
+        run: |
+          # shellcheck disable=SC1091
+          source .venv/bin/activate
+          python -m pytest tests

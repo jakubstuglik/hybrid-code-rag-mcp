@@ -3,6 +3,8 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/jakubstuglik/hybrid-code-rag-mcp/releases/latest"><img src="https://img.shields.io/github/v/release/jakubstuglik/hybrid-code-rag-mcp" alt="Latest release"></a>
+  <a href="https://github.com/jakubstuglik/hybrid-code-rag-mcp/actions/workflows/tests.yml"><img src="https://img.shields.io/github/actions/workflow/status/jakubstuglik/hybrid-code-rag-mcp/tests.yml?branch=master" alt="Tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/python-3.12-3776AB.svg?logo=python&logoColor=white" alt="Python 3.12">
   <a href="https://modelcontextprotocol.io"><img src="https://img.shields.io/badge/MCP-server-8A2BE2.svg" alt="MCP server"></a>
@@ -131,7 +133,7 @@ Retrieval comparison on Django 6.1.3 (the `django/` package only, commit `f16e25
 
 ![Official v2.1 results: overall score and average time per run](bench/django/results/django_bench.png)
 
-hybrid-code-rag-mcp matches the best tools within the noise of a single repetition, and is about twice as fast as claude-context and Serena. The tool variants themselves are close (1.77–1.95). `none` is a weaker baseline: it ran at low reasoning effort because high and medium timed out; every tool variant used high effort. `claude_context` used a local Milvus standalone and Ollama `nomic-embed-text`, a no-cost stand-in, not Claude Context's typical hosted embedder (OpenAI or Voyage) plus Zilliz Cloud.
+On the official table (Django 6.1.3, 40 questions, k = 1, one run, score 0–2, Grok Build agent `grok-4.7`) hybrid-code-rag-mcp scored 1.88 in 21.5 s mean, ripgrep 1.95 / 21.4 s, Serena 1.95 / 45.8 s, and claude-context 1.77 / 42.3 s. A single repetition is within noise; the table does not show a quality win over ripgrep or Serena. Mean time was about half of claude-context and Serena on this run. The tool variants themselves are close (1.77–1.95). `none` is a weaker baseline: it ran at low reasoning effort because high and medium timed out; every tool variant used high effort. `claude_context` used a local Milvus standalone and Ollama `nomic-embed-text`, a no-cost stand-in, not Claude Context's typical hosted embedder (OpenAI or Voyage) plus Zilliz Cloud.
 
 ## Requirements
 
