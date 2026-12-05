@@ -1,0 +1,62 @@
+# Packaging for `uvx hybrid-code-rag-mcp` / `uv tool install hybrid-code-rag-mcp`.
+# The classic clone workflow (python src/index_rag.py, requirements/*.txt,
+# project-configs/) is unchanged and does not use this file.
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hybrid-code-rag-mcp"
+dynamic = ["version"]
+description = "Local hybrid (dense + BM25) code search MCP server with AST-aware chunking"
+readme = "docs/install.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.11,<3.14"
+authors = [{ name = "Jakub Stuglik" }]
+keywords = ["mcp", "rag", "code-search", "qdrant", "embeddings", "bm25"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Software Development",
+]
+# No torch here: the default engines are TEI (Docker) and ONNX Runtime.
+# The PyTorch backend stays available in the clone workflow.
+dependencies = [
+    "llama-index-core==0.14.15",
+    "llama-index-vector-stores-qdrant==0.9.1",
+    "qdrant-client==1.17.0",
+    "fastembed==0.7.4",
+    "onnxruntime>=1.24.4,<1.25",
+    "tree-sitter==0.25.2",
+    "tree-sitter-language-pack==0.13.0",
+    "mcp==1.26.0",
+    "psutil>=7.2",
+    "PyYAML>=6.0",
+    "typer>=0.15",
+    "rich>=13.8",
+    "questionary>=2.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/jakubstuglik/hybrid-code-rag-mcp"
+
+[project.scripts]
+hybrid-code-rag-mcp = "hybrid_code_rag_mcp.cli:main"
+
+[tool.hatch.version]
+path = "src/shared/version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["hybrid_code_rag_mcp"]
+exclude = ["**/__pycache__"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"config.py" = "hybrid_code_rag_mcp/_engine/config.py"
+"src" = "hybrid_code_rag_mcp/_engine/src"
+
+[tool.hatch.build.targets.sdist]
+include = ["hybrid_code_rag_mcp", "src", "config.py", "docs/install.md", "LICENSE", "NOTICE", "pyproject.toml"]
+exclude = ["**/__pycache__"]
