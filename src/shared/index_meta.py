@@ -810,6 +810,21 @@ def expected_sparse_model(cfg: Any, hybrid: bool) -> Optional[str]:
     return getattr(cfg, "SPARSE_MODEL_NAME", None) or None
 
 
+def expected_max_length(cfg: Any) -> Optional[int]:
+    """Token cap used by the live backend (ONNX_MAX_LENGTH or EMBED_MAX_SEQ_LENGTH)."""
+    raw = getattr(cfg, "ONNX_MAX_LENGTH", None) or getattr(cfg, "EMBED_MAX_SEQ_LENGTH", None)
+    try:
+        return int(raw) if raw else None
+    except (TypeError, ValueError):
+        return None
+
+
+def expected_pooling(cfg: Any) -> str:
+    """Embedding pooling. Default ``mean`` (Jina, TEI, fastembed, sentence-transformers)."""
+    raw = _norm_str(getattr(cfg, "EMBED_POOLING", None)).lower()
+    return raw or "mean"
+
+
 def build_provenance(
     cfg: Any,
     embed_model: Any,
@@ -836,6 +851,8 @@ def build_provenance(
         "text_prefix": _norm_str(getattr(cfg, "EMBED_TEXT_PREFIX", None)),
         "truncate_dim": getattr(cfg, "EMBED_TRUNCATE_DIM", None) or None,
         "sparse_model": expected_sparse_model(cfg, hybrid),
+        "max_length": expected_max_length(cfg),
+        "pooling": expected_pooling(cfg),
         "embed_backend": backend_family,
         "served_model": served_model_name(embed_model),
         "indexer_version": __version__,
@@ -929,6 +946,11 @@ def fingerprint_min_cosine(cfg: Any) -> float:
     return value
 
 
+FIX_LINE = (
+    "Fix: re-index with --clear, or switch the config back to the original backend."
+)
+
+
 def verify_provenance(
     stored: dict,
     cfg: Any,
@@ -939,11 +961,15 @@ def verify_provenance(
 ) -> ProvenanceCheck:
     """Compare stored provenance with *cfg* and the live *embed_model*.
 
-    Errors (fatal for the caller): model name, quantization (when both
-    sides name one), prefixes, truncate dim, sparse model, real embedding
-    dimension vs stored and collection dimension, fingerprint cosine below
-    ``EMBEDDING_FINGERPRINT_MIN_COSINE``. Warnings: quantization named on
-    one side only, missing fingerprint, fingerprint texts changed.
+    Errors (fatal for the caller): model name, backend family (when the
+    stored record names one; ``tei`` and ``openai`` remain compatible with
+    each other), quantization (when both sides name one), prefixes, truncate
+    dim, sparse model, max length and pooling (when the stored record has
+    them), real embedding dimension vs stored and collection dimension,
+    fingerprint cosine below ``EMBEDDING_FINGERPRINT_MIN_COSINE``. A missing
+    backend family is not an error (legacy collections). Warnings:
+    quantization named on one side only, missing fingerprint, fingerprint
+    texts changed.
     """
     check = ProvenanceCheck()
     threshold = fingerprint_min_cosine(cfg)
@@ -955,6 +981,16 @@ def verify_provenance(
             )
 
     cmp("model name", stored.get("model_name"), getattr(cfg, "MODEL_NAME", None))
+    stored_family = _norm_str(stored.get("embed_backend")).lower() or None
+    if stored_family:
+        from shared.embedding import get_embed_backend_family
+
+        current_family = get_embed_backend_family(cfg)
+        if not families_compatible(stored_family, current_family):
+            check.errors.append(
+                f"backend family: collection was indexed with {stored_family!r}, "
+                f"this server uses {current_family!r}. {FIX_LINE}"
+            )
     s_quant = _norm_str(stored.get("quant")).lower()
     l_quant = _norm_str(getattr(cfg, "EMBEDDING_QUANT", None)).lower()
     if s_quant and l_quant and s_quant != l_quant:
@@ -975,6 +1011,20 @@ def verify_provenance(
         stored.get("truncate_dim") or "",
         getattr(cfg, "EMBED_TRUNCATE_DIM", None) or "",
     )
+    if stored.get("max_length") is not None:
+        live_ml = expected_max_length(cfg)
+        if live_ml is not None and int(stored["max_length"]) != int(live_ml):
+            check.errors.append(
+                f"max length: collection was indexed with {stored['max_length']}, "
+                f"this server uses {live_ml}"
+            )
+    if stored.get("pooling"):
+        live_pool = expected_pooling(cfg)
+        if _norm_str(stored.get("pooling")).lower() != live_pool:
+            check.errors.append(
+                f"pooling: collection was indexed with {stored.get('pooling')!r}, "
+                f"this server uses {live_pool!r}"
+            )
     hybrid = bool(layout and layout.get("hybrid"))
     live_sparse = expected_sparse_model(cfg, hybrid)
     if stored.get("sparse_model") and live_sparse:
@@ -1046,12 +1096,18 @@ def families_compatible(stored: Optional[str], current: Optional[str]) -> bool:
 
     ``tei`` and ``openai`` are HTTP servers that may serve the very same
     model (TEI also answers ``/v1/embeddings``), so they are not flagged;
-    ``pytorch`` vs a server family still is.
+    ``pytorch`` vs a server family still is. ``onnx`` is its own family:
+    mixing it with ``tei``, ``pytorch`` or ``openai`` is not allowed.
+    A missing family (``None``) is compatible with everything, so collections
+    that never recorded a backend keep working.
     """
     if stored is None or current is None or stored == current:
         return True
+    a, b = str(stored).lower(), str(current).lower()
+    if a == b:
+        return True
     server = {"tei", "openai"}
-    return stored in server and current in server
+    return a in server and b in server
 
 
 class ProvenanceMismatchError(RuntimeError):
@@ -1078,9 +1134,9 @@ def check_serving_provenance(client: Any, collection_name: str, cfg: Any,
 
         current = get_embed_backend_family(cfg)
         if not families_compatible(legacy, current):
-            log_warn(
-                f"[MCP] EMBEDDING BACKEND MISMATCH: collection '{collection_name}' was built "
-                f"with {legacy}, this server uses {current}; results may be degraded"
+            raise ProvenanceMismatchError(
+                f"  - backend family: collection was indexed with {legacy!r}, "
+                f"this server uses {current!r}. {FIX_LINE}"
             )
         log_warn(
             f"[MCP] WARNING: collection '{collection_name}' has no embedding provenance "

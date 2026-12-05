@@ -260,6 +260,33 @@ def test_indexing_legacy_pytorch_collection_blocks_server_backend():
         emb.check_provenance_for_indexing(client, "c", _cfg())
 
 
+def test_indexing_legacy_tei_to_onnx_and_onnx_to_tei_are_blocked():
+    tei = _Client({"embed_backend": "tei", "_provenance_sentinel": True})
+    with pytest.raises(SystemExit):
+        emb.check_provenance_for_indexing(tei, "c", _cfg(USE_TEI=False, EMBED_BACKEND="onnx"))
+    onnx = _Client({"embed_backend": "onnx", "_provenance_sentinel": True})
+    with pytest.raises(SystemExit):
+        emb.check_provenance_for_indexing(onnx, "c", _cfg(USE_TEI=True))
+
+
+def test_indexing_legacy_same_backend_is_ok():
+    tei = _Client({"embed_backend": "tei", "_provenance_sentinel": True})
+    emb.check_provenance_for_indexing(tei, "c", _cfg(USE_TEI=True))
+    onnx = _Client({"embed_backend": "onnx", "_provenance_sentinel": True})
+    emb.check_provenance_for_indexing(onnx, "c", _cfg(USE_TEI=False, EMBED_BACKEND="onnx"))
+
+
+def test_indexing_legacy_collection_without_backend_is_ok():
+    emb.check_provenance_for_indexing(_Client(None), "c", _cfg(USE_TEI=False, EMBED_BACKEND="onnx"))
+    emb.check_provenance_for_indexing(_Client({}), "c", _cfg())
+
+
+def test_indexing_legacy_onnx_collection_still_blocks_openai():
+    client = _Client({"embed_backend": "onnx", "_provenance_sentinel": True})
+    with pytest.raises(SystemExit):
+        emb.check_provenance_for_indexing(client, "c", _cfg(EMBEDDING_MODE="remote"))
+
+
 def test_indexing_full_provenance_mismatch_blocks():
     prov = {"model_name": "org/other", "quant": None, "dimension": 3}
     client = _Client({"embed_backend": "tei", "hcr_provenance": prov})

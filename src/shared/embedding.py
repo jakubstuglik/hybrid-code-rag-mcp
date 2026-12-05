@@ -493,8 +493,10 @@ def check_provenance_for_indexing(
     fingerprint. Without *embed_model* only the stored fields are compared.
     Collections with only the legacy ``embed_backend`` family get the old
     family check, except that ``tei`` and ``openai`` count as compatible
-    (both are HTTP servers that can serve the same model); they are
-    backfilled with full provenance at the end of the run.
+    (both are HTTP servers that can serve the same model). ``onnx`` is not
+    compatible with ``tei``, ``pytorch`` or ``openai``. A missing backend
+    is not an error (legacy collections). They are backfilled with full
+    provenance at the end of the run.
 
     Returns:
         None.  Calls ``sys.exit(1)`` on mismatch.
@@ -540,10 +542,7 @@ def check_provenance_for_indexing(
             f"  Collection '{collection_name}' was built with: {stored_backend}\n"
             f"  Current config uses: {current_backend}\n"
             f"  These produce INCOMPATIBLE vectors.\n"
-            f"  Options:\n"
-            f"    1. Switch config back to {stored_backend}\n"
-            f"    2. Reindex with --clear to rebuild using {current_backend}\n"
-            f"  Cannot mix vectors from different embedding engines."
+            f"  Fix: re-index with --clear, or switch the config back to the original backend."
         )
         sys.exit(1)
 
@@ -579,7 +578,7 @@ def check_provenance_for_query(client: Any, collection_name: str, cfg: Any) -> N
             f"  Collection '{collection_name}' was built with: {stored_backend}\n"
             f"  Current config uses: {current_backend}\n"
             f"  Search results may be degraded (different vector spaces).\n"
-            f"  For best results, match the config to the indexing backend."
+            f"  Fix: re-index with --clear, or switch the config back to the original backend."
         )
     else:
         log(f"Provenance check OK: collection '{stored_backend}', config '{current_backend}'")
