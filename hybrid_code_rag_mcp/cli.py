@@ -308,13 +308,12 @@ def index(name: Optional[str] = typer.Argument(None, help="Repository name (defa
 
 
 def _index(s: Settings, r: Repo, clear: bool) -> int:
-    from hybrid_code_rag_mcp.index_lock import IndexLocked, acquire_collection_lock
+    from hybrid_code_rag_mcp.index_lock import IndexLocked, acquire_repo_lock, held_env
     from hybrid_code_rag_mcp.progress import run_index
 
     cfg = configgen.write_config(s, r)
-    collection = paths.collection_name(r.name)
     try:
-        lock = acquire_collection_lock(collection)
+        lock = acquire_repo_lock(s, r)
     except IndexLocked as exc:
         console.print(f"[red]✖ {exc}[/]")
         return 1
@@ -323,10 +322,12 @@ def _index(s: Settings, r: Repo, clear: bool) -> int:
     console.print(f"\n[bold]Indexing {r.name}[/]  [dim]({r.path})[/]")
     t0 = time.time()
     try:
-        rc, prog = run_index(engine.indexer_cmd(cfg, *flags), engine.child_env(paths.home()),
+        rc, prog = run_index(engine.indexer_cmd(cfg, *flags),
+                             engine.child_env(paths.home(), held_env(s, r)),
                              str(engine.engine_root()), log, console)
     finally:
-        lock.release()
+        if lock is not None:
+            lock.release()
     if rc != 0:
         console.print(f"[red]✖ indexing failed (exit {rc}). Log: {log}[/]")
         for line in prog.errors[-5:]:

@@ -4360,6 +4360,28 @@ if args.dry_run:
 if args.calculate_histogram:
     run_calculate_histogram()
 
+# Write runs take an exclusive per-index lock (see shared.index_write_lock).
+# --dry-run, --help, --version and --calculate-histogram never reach here.
+# When the parent CLI already holds the same lock it sets HCR_INDEX_LOCK_HELD
+# to that path and we skip acquiring so the subprocess cannot deadlock.
+from shared.index_write_lock import IndexLocked, acquire_write_lock
+
+_index_lock = None
+try:
+    _index_lock = acquire_write_lock(config)
+except IndexLocked as exc:
+    log_error(str(exc))
+    sys.exit(1)
+else:
+    import atexit
+
+    def _release_index_lock() -> None:
+        lock = _index_lock
+        if lock is not None:
+            lock.release()
+
+    atexit.register(_release_index_lock)
+
 # Ensure Qdrant is available for operations that need it
 # (--regenerate-manifest, --clear, and normal indexing all need Qdrant)
 if not ensure_qdrant_running(config):
