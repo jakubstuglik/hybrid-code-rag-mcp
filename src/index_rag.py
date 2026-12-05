@@ -645,18 +645,33 @@ def ensure_file_path_payload_index(client=None) -> None:
 
 
 def _ensure_full_provenance(client) -> None:
-    """Backfill full embedding provenance on collections that lack it."""
+    """Backfill full embedding provenance on collections that lack it.
+
+    Never stamps ``onnx`` onto a collection that already has points from
+    another or unknown backend: those predate ONNX and must be re-indexed
+    with ``--clear`` rather than relabelled.
+    """
     from shared import index_meta
 
-    stored, _legacy = index_meta.read_provenance(client, config.COLLECTION_NAME)
+    stored, legacy = index_meta.read_provenance(client, config.COLLECTION_NAME)
     if stored is not None:
         return
     layout = index_meta.collection_vector_params(client, config.COLLECTION_NAME)
     if layout is None:
         return
+    family = get_embed_backend_family(config)
+    nonempty = index_meta.collection_has_points(client, config.COLLECTION_NAME)
+    if not index_meta.can_backfill_provenance(legacy, family, nonempty=nonempty):
+        log_error(
+            "Not backfilling provenance: the collection already has points "
+            "and no recorded backend that is compatible with "
+            f"{family!r}. Stamping that family would hide a mixed embedding "
+            f"space. {index_meta.FIX_LINE}"
+        )
+        return
     embed_model = get_embed_model(device=config.INDEX_EMBED_DEVICE, cfg=config)
     prov = index_meta.build_provenance(
-        config, embed_model, layout, backend_family=get_embed_backend_family(config)
+        config, embed_model, layout, backend_family=family
     )
     if prov["dimension"] != layout["dimension"]:
         log_error(

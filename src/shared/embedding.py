@@ -495,8 +495,11 @@ def check_provenance_for_indexing(
     family check, except that ``tei`` and ``openai`` count as compatible
     (both are HTTP servers that can serve the same model). ``onnx`` is not
     compatible with ``tei``, ``pytorch`` or ``openai``. A missing backend
-    is not an error (legacy collections). They are backfilled with full
-    provenance at the end of the run.
+    on a non-empty collection is also incompatible with ``onnx`` (ONNX did
+    not exist when those collections were built); ``tei`` / ``pytorch`` /
+    ``openai`` keep working as on master. Empty or new collections may use
+    ONNX. Compatible legacy collections are backfilled with full provenance
+    at the end of the run.
 
     Returns:
         None.  Calls ``sys.exit(1)`` on mismatch.
@@ -529,22 +532,30 @@ def check_provenance_for_indexing(
         log(f"Provenance check OK: {stored.get('model_name')}{detail}")
         return
 
+    nonempty = index_meta.collection_has_points(client, collection_name)
+    if not index_meta.families_compatible(
+        stored_backend, current_backend, collection_nonempty=nonempty
+    ):
+        shown = (
+            stored_backend
+            if stored_backend is not None
+            else "none (legacy, non-ONNX)"
+        )
+        log_error(
+            f"EMBEDDING BACKEND MISMATCH\n"
+            f"  Collection '{collection_name}' was built with: {shown}\n"
+            f"  Current config uses: {current_backend}\n"
+            f"  These produce INCOMPATIBLE vectors.\n"
+            f"  {index_meta.FIX_LINE}"
+        )
+        sys.exit(1)
+
     if stored_backend is None:
         log(
             f"No provenance found in collection '{collection_name}' "
             f"(legacy or new collection)"
         )
         return
-
-    if not index_meta.families_compatible(stored_backend, current_backend):
-        log_error(
-            f"EMBEDDING BACKEND MISMATCH\n"
-            f"  Collection '{collection_name}' was built with: {stored_backend}\n"
-            f"  Current config uses: {current_backend}\n"
-            f"  These produce INCOMPATIBLE vectors.\n"
-            f"  Fix: re-index with --clear, or switch the config back to the original backend."
-        )
-        sys.exit(1)
 
     log_warn(
         f"Collection '{collection_name}' has no full embedding provenance "

@@ -173,6 +173,29 @@ def collection_vector_params(client: Any, collection_name: str) -> Optional[dict
     }
 
 
+def collection_has_points(client: Any, collection_name: str) -> bool:
+    """True when *collection_name* already contains at least one point.
+
+    Used to tell an empty or new collection (ONNX is allowed) from a legacy
+    collection that was indexed before backends were recorded. Returns False
+    when the collection cannot be read.
+    """
+    try:
+        info = client.get_collection(collection_name=collection_name)
+    except Exception:
+        return False
+    count = getattr(info, "points_count", None)
+    if count is None:
+        try:
+            count = client.count(collection_name=collection_name, exact=True).count
+        except Exception:
+            return False
+    try:
+        return int(count or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
 def _zero_vector(layout: dict) -> Any:
     if layout.get("names"):
         return {n: [0.0] * layout["sizes"][n] for n in layout["names"]}
@@ -963,13 +986,16 @@ def verify_provenance(
 
     Errors (fatal for the caller): model name, backend family (when the
     stored record names one; ``tei`` and ``openai`` remain compatible with
-    each other), quantization (when both sides name one), prefixes, truncate
-    dim, sparse model, max length and pooling (when the stored record has
-    them), real embedding dimension vs stored and collection dimension,
-    fingerprint cosine below ``EMBEDDING_FINGERPRINT_MIN_COSINE``. A missing
-    backend family is not an error (legacy collections). Warnings:
-    quantization named on one side only, missing fingerprint, fingerprint
-    texts changed.
+    each other; a record with no family is treated as a non-empty legacy
+    collection, so ``onnx`` is rejected — ONNX did not exist when those
+    collections were built), quantization (when both sides name one),
+    prefixes, truncate dim, sparse model, max length and pooling (when the
+    stored record has them), real embedding dimension vs stored and
+    collection dimension, fingerprint cosine below
+    ``EMBEDDING_FINGERPRINT_MIN_COSINE``. A missing backend family is not
+    an error for ``tei`` / ``pytorch`` / ``openai`` (legacy collections).
+    Warnings: quantization named on one side only, missing fingerprint,
+    fingerprint texts changed.
     """
     check = ProvenanceCheck()
     threshold = fingerprint_min_cosine(cfg)
@@ -982,15 +1008,19 @@ def verify_provenance(
 
     cmp("model name", stored.get("model_name"), getattr(cfg, "MODEL_NAME", None))
     stored_family = _norm_str(stored.get("embed_backend")).lower() or None
-    if stored_family:
-        from shared.embedding import get_embed_backend_family
+    from shared.embedding import get_embed_backend_family
 
-        current_family = get_embed_backend_family(cfg)
-        if not families_compatible(stored_family, current_family):
-            check.errors.append(
-                f"backend family: collection was indexed with {stored_family!r}, "
-                f"this server uses {current_family!r}. {FIX_LINE}"
-            )
+    current_family = get_embed_backend_family(cfg)
+    # A stored provenance record means this collection was already indexed,
+    # so a missing family is a non-empty legacy (pre-ONNX) collection.
+    if not families_compatible(
+        stored_family, current_family, collection_nonempty=True
+    ):
+        shown = stored_family if stored_family is not None else "none (legacy, non-ONNX)"
+        check.errors.append(
+            f"backend family: collection was indexed with {shown}, "
+            f"this server uses {current_family!r}. {FIX_LINE}"
+        )
     s_quant = _norm_str(stored.get("quant")).lower()
     l_quant = _norm_str(getattr(cfg, "EMBEDDING_QUANT", None)).lower()
     if s_quant and l_quant and s_quant != l_quant:
@@ -1091,23 +1121,57 @@ def format_provenance(prov: Optional[dict]) -> List[str]:
     ]
 
 
-def families_compatible(stored: Optional[str], current: Optional[str]) -> bool:
+def _family_name(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    return text or None
+
+
+def families_compatible(
+    stored: Optional[str],
+    current: Optional[str],
+    *,
+    collection_nonempty: bool = False,
+) -> bool:
     """Legacy backend-family check (collections without full provenance).
 
     ``tei`` and ``openai`` are HTTP servers that may serve the very same
     model (TEI also answers ``/v1/embeddings``), so they are not flagged;
     ``pytorch`` vs a server family still is. ``onnx`` is its own family:
     mixing it with ``tei``, ``pytorch`` or ``openai`` is not allowed.
-    A missing family (``None``) is compatible with everything, so collections
-    that never recorded a backend keep working.
+
+    A missing family (``None``) stays compatible with ``tei``, ``pytorch``
+    and ``openai``, including on non-empty collections (master behaviour
+    for production indexes that never recorded a backend). ONNX did not
+    exist then, so a *non-empty* collection with no recorded backend is
+    treated as non-ONNX: pass ``collection_nonempty=True`` to reject
+    ``onnx``. Empty or new collections may use ONNX
+    (``collection_nonempty=False``, the default).
     """
-    if stored is None or current is None or stored == current:
-        return True
-    a, b = str(stored).lower(), str(current).lower()
-    if a == b:
+    a, b = _family_name(stored), _family_name(current)
+    if collection_nonempty and b == "onnx" and a is None:
+        return False
+    if a is None or b is None or a == b:
         return True
     server = {"tei", "openai"}
     return a in server and b in server
+
+
+def can_backfill_provenance(
+    legacy_family: Optional[str],
+    current_family: Optional[str],
+    *,
+    nonempty: bool,
+) -> bool:
+    """False when stamping *current_family* would label a mixed collection.
+
+    A non-empty collection with no recorded backend (or a different family)
+    must not be recorded as ``onnx``.
+    """
+    return families_compatible(
+        legacy_family, current_family, collection_nonempty=nonempty
+    )
 
 
 class ProvenanceMismatchError(RuntimeError):
@@ -1133,9 +1197,11 @@ def check_serving_provenance(client: Any, collection_name: str, cfg: Any,
         from shared.embedding import get_embed_backend_family
 
         current = get_embed_backend_family(cfg)
-        if not families_compatible(legacy, current):
+        nonempty = collection_has_points(client, collection_name)
+        if not families_compatible(legacy, current, collection_nonempty=nonempty):
+            shown = legacy if legacy is not None else "none (legacy, non-ONNX)"
             raise ProvenanceMismatchError(
-                f"  - backend family: collection was indexed with {legacy!r}, "
+                f"  - backend family: collection was indexed with {shown}, "
                 f"this server uses {current!r}. {FIX_LINE}"
             )
         log_warn(

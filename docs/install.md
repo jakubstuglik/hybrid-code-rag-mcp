@@ -203,8 +203,10 @@ GPU numbers are not measured yet.
 The collection provenance records the backend family (`onnx`, `tei`,
 `pytorch` or `openai`) and an embedding fingerprint. Mixing backends on
 an existing collection is blocked (for example ONNX then TEI, or the
-reverse). Reindex with `index --clear`, or switch the config back to the
-original backend.
+reverse). A non-empty collection with no recorded backend is treated as
+non-ONNX (ONNX did not exist when those indexes were built); TEI,
+PyTorch and OpenAI keep working as before. Reindex with `index --clear`,
+or switch the config back to the original backend.
 
 ### NVIDIA GPU without Docker (ONNX on CUDA)
 
