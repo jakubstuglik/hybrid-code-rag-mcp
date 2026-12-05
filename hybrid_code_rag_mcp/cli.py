@@ -308,7 +308,7 @@ def index(name: Optional[str] = typer.Argument(None, help="Repository name (defa
 
 
 def _index(s: Settings, r: Repo, clear: bool) -> int:
-    from hybrid_code_rag_mcp.index_lock import IndexLocked, acquire_repo_lock, held_env
+    from hybrid_code_rag_mcp.index_lock import EXIT_LOCKED, IndexLocked, acquire_repo_lock, held_env
     from hybrid_code_rag_mcp.progress import run_index
 
     cfg = configgen.write_config(s, r)
@@ -316,7 +316,7 @@ def _index(s: Settings, r: Repo, clear: bool) -> int:
         lock = acquire_repo_lock(s, r)
     except IndexLocked as exc:
         console.print(f"[red]✖ {exc}[/]")
-        return 1
+        return EXIT_LOCKED
     flags = ["--verbose"] + (["--clear", "--yes"] if clear else [])
     log = paths.logs_dir() / f"index-{r.name}-{time.strftime('%Y%m%d-%H%M%S')}.log"
     console.print(f"\n[bold]Indexing {r.name}[/]  [dim]({r.path})[/]")

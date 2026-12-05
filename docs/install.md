@@ -231,6 +231,27 @@ uv caches the tool environment by version. After rebuilding a wheel with the
 same version, run `uvx --refresh-package hybrid-code-rag-mcp --from <wheel> hybrid-code-rag-mcp --version`
 once so `uvx` picks up the new build.
 
+## Indexer lock and exit codes
+
+A write run (`index`, or `python src/index_rag.py` without `--dry-run`)
+takes an exclusive lock at `{index path}/index.lock`. If another writer
+already holds it, the process exits **75** (`EX_TEMPFAIL`) with
+"already being indexed". That is distinct from exit 1 (Qdrant or TEI
+unavailable) and exit 3 (a pending journal that needs a retry after a
+Qdrant problem). `--dry-run`, `--help` and `--version` take no lock.
+`--calculate-histogram` and `--log-to-file` write under the index path,
+so they run after the lock is acquired.
+
+The installable CLI uses the same lock file and the same exit 75. It
+sets `HCR_INDEX_LOCK_HELD` to that path in the indexer subprocess so the
+child does not deadlock with its parent. The child honours the marker only when the lock file PID is its parent
+(or an ancestor, so a Windows venv launcher in between still counts)
+and the lock is actually held; a spoofed or stale marker is ignored.
+
+`src/refresh_guard.py` (cron) starts the indexer and returns its exit
+code, including 75. Exit 75 is a temporary failure: the guard does not
+treat it as a stuck run and does not change its skip-counter state.
+
 ## Troubleshooting
 
 - **`uvx` is not recognized / `command not found`**: uv is not installed,
@@ -240,6 +261,9 @@ once so `uvx` picks up the new build.
   hard-linked data files. The CLI copies llama-index's bundled NLTK data to
   `HCR_HOME/nltk_cache` and points `NLTK_DATA` at it. In a manual
   environment, install with `uv pip install --link-mode copy ...`.
+- **`already being indexed` (exit 75)**: another `index` or
+  `python src/index_rag.py` is writing this collection. Wait for it to
+  finish and retry. This is a temporary failure, not a Qdrant/TEI error.
 - **Qdrant port busy**: another process uses `16333`; set `qdrant_port` in
   `settings.toml`.
 - **Windows SmartScreen / antivirus** may block the downloaded Qdrant

@@ -64,3 +64,4 @@ def held_env(settings: Settings, repo: Repo) -> dict:
 # Re-exported from the engine module (loaded from the bundled or checkout tree).
 IndexLocked = _engine_lock().IndexLocked
 LOCK_ENV = _engine_lock().LOCK_ENV
+EXIT_LOCKED = _engine_lock().EXIT_LOCKED

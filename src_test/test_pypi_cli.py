@@ -372,7 +372,7 @@ def test_collection_lock_is_exclusive_across_processes(home, git_repo, monkeypat
 
 def test_cli_index_exits_when_collection_is_locked(home, git_repo, monkeypatch):
     from hybrid_code_rag_mcp import cli, detect
-    from hybrid_code_rag_mcp.index_lock import acquire_repo_lock, held_env
+    from hybrid_code_rag_mcp.index_lock import EXIT_LOCKED, acquire_repo_lock, held_env
 
     monkeypatch.setattr(detect, "hardware", lambda check_docker=True: detect.Hardware(cpu_threads=8, ram_gb=16.0))
     runner = CliRunner()
@@ -395,7 +395,7 @@ def test_cli_index_exits_when_collection_is_locked(home, git_repo, monkeypatch):
         res = runner.invoke(cli.app, ["index", "my-app"])
     finally:
         lock.release()
-    assert res.exit_code == 1
+    assert res.exit_code == EXIT_LOCKED
     assert "already being indexed" in (res.output or "") + (res.stderr or "")
     assert called == []
 
