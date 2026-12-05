@@ -17,8 +17,10 @@
 # program.
 #
 # requirements.txt pins onnxruntime-gpu for local GPU machines. The
-# GitHub runner has no NVIDIA driver, so after the documented install we
-# swap in the CPU wheel of the same version so imports do not fail.
+# GitHub runner has no NVIDIA driver, and onnxruntime-gpu==1.24.3 has
+# no Linux wheel, so the install step rewrites only the checkout copy
+# to onnxruntime==1.24.3 before uv pip install. Committed requirement
+# files are not changed.
 #
 # Reader tests that look for private fixtures under test_sources/ (not
 # in this public tree) skip themselves.
@@ -63,10 +65,18 @@ jobs:
           uv venv --python 3.12
           # shellcheck disable=SC1091
           source .venv/bin/activate
+          # Checkout copy only; does not change the committed file.
+          sed -i 's/^onnxruntime-gpu==1.24.3$/onnxruntime==1.24.3/' \
+            requirements/requirements.txt
+          grep -qx 'onnxruntime==1.24.3' requirements/requirements.txt
+          if grep -E '^onnxruntime-gpu|^nvidia-' \
+              requirements/requirements.txt \
+              requirements/requirements_dev.txt; then
+            echo "GPU-only pins still present in install files" >&2
+            exit 1
+          fi
           uv pip install -r requirements/requirements.txt \
             -r requirements/requirements_dev.txt
-          uv pip uninstall -y onnxruntime-gpu
-          uv pip install "onnxruntime==1.24.3"
 
       - name: Run src_test
         run: |
