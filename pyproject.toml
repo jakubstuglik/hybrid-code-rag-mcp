@@ -42,6 +42,8 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/jakubstuglik/hybrid-code-rag-mcp"
+Repository = "https://github.com/jakubstuglik/hybrid-code-rag-mcp"
+Issues = "https://github.com/jakubstuglik/hybrid-code-rag-mcp/issues"
 
 [project.scripts]
 hybrid-code-rag-mcp = "hybrid_code_rag_mcp.cli:main"
