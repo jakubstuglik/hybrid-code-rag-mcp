@@ -40,7 +40,7 @@ QUERY_PARAMETER_DESCRIPTION = (
     "inside the English query. Examples: 'where is the PrepareDataSet result "
     "validated', 'which code shows the message \"Accès refusé à l'opération\"', "
     "'how does the sync-interval setting affect retry behaviour', "
-    "'What is TdmMain?'. Prefer concrete symbols when known."
+    "'What is OrderService?'. Prefer concrete symbols when known."
 )
 
 # Server-level MCP instructions (sent to clients on initialize).
