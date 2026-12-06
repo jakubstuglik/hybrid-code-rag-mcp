@@ -398,6 +398,28 @@ def normalize_overlays(entry: dict, location: str = "") -> list[dict]:
     return specs
 
 
+_DEPRECATED_KEY_WARNED: set = set()
+
+
+def _warn_ignored_diff_threshold(entry: dict, location: str) -> None:
+    """Warn once per entry that the per-repo ``diff_full_reindex_threshold`` is ignored.
+
+    Older configs may still set it. The key is accepted so they keep loading, but
+    only the global ``DIFF_FULL_REINDEX_THRESHOLD`` is read by the indexer.
+    """
+    if "diff_full_reindex_threshold" not in entry:
+        return
+    marker = (location, str(entry.get("path")))
+    if marker in _DEPRECATED_KEY_WARNED:
+        return
+    _DEPRECATED_KEY_WARNED.add(marker)
+    log_warn(
+        f"[config_loader] {location}: 'diff_full_reindex_threshold' is deprecated "
+        f"and has no effect; remove it. The global DIFF_FULL_REINDEX_THRESHOLD "
+        f"applies to every git_repo entry."
+    )
+
+
 def resolve_source_entries(cfg: Any) -> List[dict]:
     """Resolve SOURCE_DIRS into a flat list of normalized source entries.
 
@@ -418,7 +440,6 @@ def resolve_source_entries(cfg: Any) -> List[dict]:
                         included. Only for git_repo, else [].
         _overlays      - Normalized overlay specs (branch and tag). Only for
                         git_repo, else [].
-        _diff_threshold - Diff full reindex threshold (only for git_repo, else None).
 
     Legacy flat entries and source_set entries are passed through with disk
     path unchanged. git_repo entries are expanded: each source within the
@@ -431,7 +452,6 @@ def resolve_source_entries(cfg: Any) -> List[dict]:
         List of resolved source entry dicts.
     """
     source_dirs = getattr(cfg, "SOURCE_DIRS", [])
-    global_threshold = getattr(cfg, "DIFF_FULL_REINDEX_THRESHOLD", 0.5)
     resolved = []
 
     for entry_index, entry in enumerate(source_dirs):
@@ -446,7 +466,7 @@ def resolve_source_entries(cfg: Any) -> List[dict]:
             branch_names = [
                 item["name"] for item in overlays if item["kind"] == _OVERLAY_BRANCH
             ]
-            threshold = entry.get("diff_full_reindex_threshold", global_threshold)
+            _warn_ignored_diff_threshold(entry, f"SOURCE_DIRS[{entry_index}]")
 
             for src_idx, src in enumerate(entry["sources"]):
                 # Build the full disk path: repo_path / source_path
@@ -472,7 +492,6 @@ def resolve_source_entries(cfg: Any) -> List[dict]:
                     "_main_branch": main_branch,
                     "_branches": list(branch_names),
                     "_overlays": overlays,
-                    "_diff_threshold": threshold,
                 }
                 if "map_to_path" in src:
                     resolved_entry["map_to_path"] = src["map_to_path"]
@@ -496,7 +515,6 @@ def resolve_source_entries(cfg: Any) -> List[dict]:
                     "_main_branch": None,
                     "_branches": [],
                     "_overlays": [],
-                    "_diff_threshold": None,
                     **(
                         {"map_to_path": entry["map_to_path"]}
                         if "map_to_path" in entry
@@ -519,7 +537,6 @@ def resolve_source_entries(cfg: Any) -> List[dict]:
                     "_main_branch": None,
                     "_branches": [],
                     "_overlays": [],
-                    "_diff_threshold": None,
                     **(
                         {"map_to_path": entry["map_to_path"]}
                         if "map_to_path" in entry
@@ -542,12 +559,9 @@ def get_repo_groups(cfg: Any) -> List[dict]:
                          names are omitted so git fetch does not treat a tag
                          as a branch.
         overlays       - Normalized overlay specs, including tags.
-        diff_threshold - Diff full reindex threshold.
         git_prefixes   - List of git-relative source paths within the repo.
         resolved_entries - List of resolved source entries belonging to this group.
     """
-    source_dirs = getattr(cfg, "SOURCE_DIRS", [])
-    global_threshold = getattr(cfg, "DIFF_FULL_REINDEX_THRESHOLD", 0.5)
     groups: dict[str, dict] = {}  # keyed by repo directory name
     seen_paths: dict[
         str, str
@@ -577,7 +591,6 @@ def get_repo_groups(cfg: Any) -> List[dict]:
                 "main_branch": entry["_main_branch"],
                 "branches": list(entry["_branches"]),
                 "overlays": list(entry.get("_overlays") or []),
-                "diff_threshold": entry["_diff_threshold"],
                 "git_prefixes": [],
                 "resolved_entries": [],
             }

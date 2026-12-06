@@ -1811,10 +1811,7 @@ def run_branch_overlay_indexing() -> None:
                 if "." in p and ("." + p.rsplit(".", 1)[-1]).lower() in valid_exts
             ]
 
-            # ── Check diff threshold ──
-            threshold = group.get("diff_threshold", 0.5)
-            # Rough estimate: count total files in git prefixes
-            # If change ratio exceeds threshold, warn (but don't block)
+            # ── Warn on very large overlays ──
             total_changes = len(add_modify_git_paths) + len(deleted_git_paths)
             if total_changes > 5000:
                 log_warn(

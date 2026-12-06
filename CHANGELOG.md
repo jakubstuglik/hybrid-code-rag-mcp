@@ -27,6 +27,12 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 
 ## [Unreleased]
 
+### Deprecated
+- The per-repository `diff_full_reindex_threshold` key in `git_repo` entries of
+  `SOURCE_DIRS` never had any effect: the indexer only reads the global
+  `DIFF_FULL_REINDEX_THRESHOLD`, which keeps working. Configs that set the key
+  still load and now log a one-time warning. Remove the key.
+
 ## [0.26.0] - 2026-12-06
 
 ### Added
