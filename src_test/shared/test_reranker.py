@@ -1232,7 +1232,7 @@ class TestRerankResults:
             MockNodeWithScore(0.80, {"node_type": "defProc", "file_path": "A.pas"}),
         ]
         with patch.object(reranker_module, "log") as mock_log:
-            result = reranker_module.rerank_results(
+            reranker_module.rerank_results(
                 nodes, "PrepareDataSet", verbose=True
             )
         # Should log both the initial status and the skip message
@@ -1400,19 +1400,13 @@ class TestRerankResults:
         # The cross-file class_overview should NOT be in top 3
         # Adjusted: 0.60 + 0.50 (primary) - 0.20 (non-target) = 0.90
         # This is still high, so let's verify order more carefully
-        result_types = [
-            (r.node.metadata["node_type"], r.node.metadata["file_path"]) for r in result
-        ]
 
         # Verify the target class_overview beat the cross-file one
         target_overview_idx = None
-        cross_overview_idx = None
         for i, r in enumerate(result):
             if r.node.metadata["node_type"] == "class_overview":
                 if "OrdersDM" in r.node.metadata["file_path"]:
                     target_overview_idx = i
-                else:
-                    cross_overview_idx = i
 
         assert target_overview_idx == 0  # Target class_overview is first
 

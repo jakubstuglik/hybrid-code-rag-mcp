@@ -19,8 +19,6 @@ Tests cover:
 
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import List
-from unittest.mock import patch
 
 import pytest
 
@@ -33,11 +31,9 @@ from shared.readers.fr3_reader import (
     _format_memo_line,
     _band_description,
     FR3Reader,
-    MIN_CHUNK_SIZE,
     _BAND_TAGS,
     _BAND_TYPE_NAMES,
 )
-from llama_index.core import Document
 
 
 # Path to real sample files

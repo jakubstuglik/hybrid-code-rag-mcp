@@ -22,7 +22,6 @@ Bug regression tests:
 
 import uuid
 
-import pytest
 from qdrant_client import models
 
 

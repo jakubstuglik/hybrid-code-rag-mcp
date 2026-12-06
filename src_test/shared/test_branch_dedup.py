@@ -23,10 +23,8 @@ Bug regression tests:
 
 import json
 import types
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import pytest
 
 import shared.branch_dedup as branch_dedup_mod
 

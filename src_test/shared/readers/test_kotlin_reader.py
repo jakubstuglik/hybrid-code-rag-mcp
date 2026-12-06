@@ -533,7 +533,7 @@ class TestHeaderConsistency:
 
     @staticmethod
     def _labels(text):
-        return [_HEADER_LINE.match(l).group(1) for l in _prefix_lines(text) if _HEADER_LINE.match(l)]
+        return [_HEADER_LINE.match(line).group(1) for line in _prefix_lines(text) if _HEADER_LINE.match(line)]
 
     def test_every_chunk_starts_with_context_header(self, all_docs):
         for lang, docs in all_docs.items():
@@ -568,7 +568,7 @@ class TestHeaderConsistency:
 
     def test_class_line_carries_inheritance(self, all_docs):
         lines = {
-            lang: [l for l in _prefix_lines([d for d in docs if d.metadata["node_type"] == "class_summary"][0].text) if l.startswith("// Class:")][0]
+            lang: [line for line in _prefix_lines([d for d in docs if d.metadata["node_type"] == "class_summary"][0].text) if line.startswith("// Class:")][0]
             for lang, docs in all_docs.items()
         }
         assert lines["java"] == "// Class: public class OrderService extends BaseService"

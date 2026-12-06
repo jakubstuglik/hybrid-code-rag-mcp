@@ -11,7 +11,6 @@ parameter takes any configured overlay name, branch or tag.
 
 from typing import List, Optional
 
-from shared.log import log
 
 
 # Passed to the MCP search tool's ``branch`` parameter. The value is an

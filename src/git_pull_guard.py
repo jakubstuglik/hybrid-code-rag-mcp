@@ -53,8 +53,6 @@ Example crontab (every hour, before refresh_guard)::
 """
 
 import os
-import signal
-import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -204,10 +202,8 @@ def _git_stash_and_pull(repo_path: str, branch: str) -> Tuple[str, bool, str, bo
     except GitError as exc:
         return (repo_path, False, f"stash check failed: {exc}", False)
 
-    pulled = False
     try:
         _run_git(["pull", "origin", branch], repo_path, timeout=120)
-        pulled = True
     except GitError as exc:
         return (repo_path, False, str(exc), stashed)
 

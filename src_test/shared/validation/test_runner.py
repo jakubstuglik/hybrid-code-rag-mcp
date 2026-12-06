@@ -17,7 +17,7 @@ not unit-tested here. They are covered by integration tests.
 import pytest
 
 import shared.validation.runner as runner_module
-from shared.validation.models import PassCriteria, TestCase, TestResult
+from shared.validation.models import PassCriteria, TestCase
 
 
 # ────────────────────────────────────────────────

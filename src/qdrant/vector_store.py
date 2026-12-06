@@ -5,7 +5,7 @@ import sys
 from types import ModuleType
 from typing import Callable, List, Optional, Tuple
 
-from qdrant_client import AsyncQdrantClient, QdrantClient
+from qdrant_client import QdrantClient
 from llama_index.vector_stores.qdrant import QdrantVectorStore
 from llama_index.core import StorageContext
 import config as _base_config
@@ -105,7 +105,7 @@ def get_sparse_encoder(
                 model_name,
                 providers=["CUDAExecutionProvider"],
             )
-            log(f"Sparse encoder loaded on GPU (CUDAExecutionProvider)")
+            log("Sparse encoder loaded on GPU (CUDAExecutionProvider)")
         except Exception as exc:
             log_warn(
                 f"CUDAExecutionProvider unavailable ({exc}), "

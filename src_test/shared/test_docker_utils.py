@@ -18,7 +18,6 @@ import types
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
-import pytest
 
 import shared.docker_utils as docker_utils_mod
 
@@ -332,7 +331,7 @@ class TestCreateContainer:
         mock_run.return_value = _completed()
         docker_utils_mod._create_container("ctr", 6973, "/vol")
         args = mock_run.call_args[0][0]
-        assert f"6973:6333" in args
+        assert "6973:6333" in args
 
     @patch.object(docker_utils_mod, "log")
     @patch.object(docker_utils_mod, "_run_docker")

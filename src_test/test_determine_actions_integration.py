@@ -14,11 +14,9 @@ The test strategy:
 IMPORTANT: Any test commits are cleaned up with git reset --hard origin/develop.
 """
 
-import os
 import sys
 import pytest
 from pathlib import Path
-from unittest.mock import patch
 
 # Ensure src/ and project root are on sys.path
 _here = Path(__file__).parent
@@ -665,7 +663,7 @@ class TestCaseBWithRealRepo:
             captured_paths.append(paths)
             return diff_commits(p, a, b, paths=paths)
 
-        actions = _determine_actions(
+        _determine_actions(
             old_files={},
             current_states={},
             manifest=manifest,

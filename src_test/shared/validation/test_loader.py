@@ -14,7 +14,6 @@ import tempfile
 import pytest
 
 import shared.validation.loader as loader_module
-from shared.validation.models import PassCriteria, TestCase
 
 
 # ────────────────────────────────────────────────

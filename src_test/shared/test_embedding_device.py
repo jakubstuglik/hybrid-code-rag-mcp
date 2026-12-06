@@ -15,7 +15,6 @@ Tests cover:
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import pytest
 
 from shared.embedding import (
     DeviceCheckResult,
@@ -120,7 +119,6 @@ class TestCheckCudaAvailable:
 
     def test_torch_not_installed(self):
         """Returns False when torch is not importable."""
-        import sys
 
         # Remove torch from modules if present, and block re-import
         with patch.dict("sys.modules", {"torch": None}):

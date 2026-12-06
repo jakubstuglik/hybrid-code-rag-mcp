@@ -472,7 +472,7 @@ def _git_freshness_fast(
 ) -> tuple[str, str]:
     """Optional live check; 1s timeout, never used on default MCP path."""
     try:
-        from shared.git_ops import GitError, _run_git
+        from shared.git_ops import _run_git
 
         repo = str(Path(repo_path).resolve())
         live = _run_git(

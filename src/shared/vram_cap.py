@@ -31,7 +31,7 @@ Usage:
 import math
 import subprocess
 import sys
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from shared.log import log, log_warn
 

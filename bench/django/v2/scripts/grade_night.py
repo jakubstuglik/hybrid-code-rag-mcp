@@ -25,7 +25,7 @@ ORDER = ["none", "read_only", "ripgrep", "hcr", "claude_context", "serena"]
 
 
 def load_jsonl(p: Path) -> list[dict]:
-    return [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
+    return [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def run(cmd: list[str]) -> str:

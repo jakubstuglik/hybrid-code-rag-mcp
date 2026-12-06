@@ -12,7 +12,6 @@ Usage:
 import argparse
 import asyncio
 import sys
-import time
 
 import config_loader
 from qdrant_client import QdrantClient

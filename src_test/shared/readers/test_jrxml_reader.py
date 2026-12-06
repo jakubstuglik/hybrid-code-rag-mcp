@@ -18,7 +18,6 @@ Tests cover:
     - extra_info forwarding
 """
 
-from pathlib import Path
 
 import pytest
 
@@ -47,7 +46,7 @@ import xml.etree.ElementTree as ET
 
 _NS = "{http://jasperreports.sourceforge.net/jasperreports}"
 
-SIMPLE_REPORT = f"""\
+SIMPLE_REPORT = """\
 <?xml version="1.0" encoding="UTF-8"?>
 <jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports"
     name="SimpleReport" pageWidth="595" pageHeight="842"
@@ -64,11 +63,11 @@ SIMPLE_REPORT = f"""\
     <band height="20">
       <textField>
         <reportElement x="0" y="0" width="100" height="20"/>
-        <textFieldExpression><![CDATA[$F{{name}}]]></textFieldExpression>
+        <textFieldExpression><![CDATA[$F{name}]]></textFieldExpression>
       </textField>
       <textField>
         <reportElement x="100" y="0" width="100" height="20"/>
-        <textFieldExpression><![CDATA[$F{{amount}} != null ? $F{{amount}}.toString() : "N/A"]]></textFieldExpression>
+        <textFieldExpression><![CDATA[$F{amount} != null ? $F{amount}.toString() : "N/A"]]></textFieldExpression>
       </textField>
     </band>
   </detail>
@@ -76,13 +75,13 @@ SIMPLE_REPORT = f"""\
     <band height="30">
       <textField>
         <reportElement x="0" y="0" width="200" height="20"/>
-        <textFieldExpression><![CDATA["Total: " + $V{{REPORT_COUNT}}]]></textFieldExpression>
+        <textFieldExpression><![CDATA["Total: " + $V{REPORT_COUNT}]]></textFieldExpression>
       </textField>
     </band>
   </summary>
 </jasperReport>"""
 
-REPORT_WITH_GROUPS = f"""\
+REPORT_WITH_GROUPS = """\
 <?xml version="1.0" encoding="UTF-8"?>
 <jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports"
     name="GroupedReport" pageWidth="595" pageHeight="842">
@@ -90,25 +89,25 @@ REPORT_WITH_GROUPS = f"""\
   <field name="item" class="java.lang.String"/>
   <field name="price" class="java.math.BigDecimal"/>
   <variable name="categoryTotal" class="java.math.BigDecimal" calculation="Sum">
-    <variableExpression><![CDATA[$F{{price}}]]></variableExpression>
+    <variableExpression><![CDATA[$F{price}]]></variableExpression>
   </variable>
   <variable name="grandTotal" class="java.math.BigDecimal" calculation="Sum">
-    <variableExpression><![CDATA[$F{{price}}]]></variableExpression>
+    <variableExpression><![CDATA[$F{price}]]></variableExpression>
   </variable>
   <group name="CategoryGroup">
-    <groupExpression><![CDATA[$F{{category}}]]></groupExpression>
+    <groupExpression><![CDATA[$F{category}]]></groupExpression>
   </group>
   <detail>
     <band height="20">
       <textField>
         <reportElement x="0" y="0" width="200" height="20"/>
-        <textFieldExpression><![CDATA[$F{{item}}]]></textFieldExpression>
+        <textFieldExpression><![CDATA[$F{item}]]></textFieldExpression>
       </textField>
     </band>
   </detail>
 </jasperReport>"""
 
-REPORT_WITH_SUBREPORT = f"""\
+REPORT_WITH_SUBREPORT = """\
 <?xml version="1.0" encoding="UTF-8"?>
 <jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports"
     name="MainReport" pageWidth="595" pageHeight="842">
@@ -118,13 +117,13 @@ REPORT_WITH_SUBREPORT = f"""\
     <band height="200">
       <subreport>
         <reportElement x="0" y="0" width="555" height="100"/>
-        <subreportExpression><![CDATA[$P{{SUBREPORT_DIR}} + "subItems.jasper"]]></subreportExpression>
+        <subreportExpression><![CDATA[$P{SUBREPORT_DIR} + "subItems.jasper"]]></subreportExpression>
       </subreport>
     </band>
   </detail>
 </jasperReport>"""
 
-REPORT_WITH_MANY_BANDS = f"""\
+REPORT_WITH_MANY_BANDS = """\
 <?xml version="1.0" encoding="UTF-8"?>
 <jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports"
     name="AllBands" pageWidth="595" pageHeight="842">
@@ -148,7 +147,7 @@ REPORT_WITH_MANY_BANDS = f"""\
     <band height="20">
       <textField>
         <reportElement x="0" y="0" width="200" height="20"/>
-        <textFieldExpression><![CDATA[$F{{data}}]]></textFieldExpression>
+        <textFieldExpression><![CDATA[$F{data}]]></textFieldExpression>
       </textField>
     </band>
   </detail>
@@ -169,7 +168,7 @@ REPORT_WITH_MANY_BANDS = f"""\
   </summary>
 </jasperReport>"""
 
-MINIMAL_REPORT = f"""\
+MINIMAL_REPORT = """\
 <?xml version="1.0" encoding="UTF-8"?>
 <jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports"
     name="Minimal" pageWidth="595" pageHeight="842">
@@ -183,7 +182,7 @@ INVALID_XML = """<?xml version="1.0"?>
   <field name="x"
 """
 
-MANY_EXPRESSIONS_REPORT = f"""\
+MANY_EXPRESSIONS_REPORT = """\
 <?xml version="1.0" encoding="UTF-8"?>
 <jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports"
     name="ExprReport" pageWidth="595" pageHeight="842">
@@ -193,11 +192,11 @@ MANY_EXPRESSIONS_REPORT = f"""\
     <band height="100">
       <textField>
         <reportElement x="0" y="0" width="100" height="20"/>
-        <textFieldExpression><![CDATA[$F{{a}} + " - " + $F{{b}}]]></textFieldExpression>
+        <textFieldExpression><![CDATA[$F{a} + " - " + $F{b}]]></textFieldExpression>
       </textField>
       <textField>
         <reportElement x="0" y="20" width="100" height="20"/>
-        <textFieldExpression><![CDATA[$F{{b}} > 0 ? "Positive" : "Zero or Negative"]]></textFieldExpression>
+        <textFieldExpression><![CDATA[$F{b} > 0 ? "Positive" : "Zero or Negative"]]></textFieldExpression>
       </textField>
       <textField>
         <reportElement x="0" y="40" width="100" height="20"/>
@@ -205,9 +204,9 @@ MANY_EXPRESSIONS_REPORT = f"""\
       </textField>
       <textField>
         <reportElement x="0" y="60" width="100" height="20">
-          <printWhenExpression><![CDATA[$F{{b}} != null && $F{{b}} > 100]]></printWhenExpression>
+          <printWhenExpression><![CDATA[$F{b} != null && $F{b} > 100]]></printWhenExpression>
         </reportElement>
-        <textFieldExpression><![CDATA["High value: " + $F{{b}}]]></textFieldExpression>
+        <textFieldExpression><![CDATA["High value: " + $F{b}]]></textFieldExpression>
       </textField>
     </band>
   </detail>

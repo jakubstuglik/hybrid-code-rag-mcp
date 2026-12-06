@@ -16,17 +16,14 @@ Tests cover:
 """
 
 from pathlib import Path
-from typing import List
-from unittest.mock import MagicMock, patch, PropertyMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from shared.readers.pascal_reader import (
     DelphiFileReader,
     _is_commented_out_code,
-    _build_context_prefix,
 )
-from llama_index.core import Document
 
 
 # ────────────────────────────────────────────────
@@ -1395,7 +1392,7 @@ class TestContextPrefix:
         for doc in class_method_docs:
             # The class line should be something like:
             # // Class: TMyClass = class(TObject)
-            class_lines = [l for l in doc.text.split("\n") if l.startswith("// Class:")]
+            class_lines = [line for line in doc.text.split("\n") if line.startswith("// Class:")]
             assert len(class_lines) == 1
             assert "TMyClass" in class_lines[0]
 
@@ -1885,7 +1882,7 @@ class TestTrivialMethodGrouping:
         assert len(group_docs) >= 1
         for doc in group_docs:
             assert "group_count" in doc.metadata, (
-                f"method_group should have group_count metadata"
+                "method_group should have group_count metadata"
             )
             assert isinstance(doc.metadata["group_count"], int)
             assert doc.metadata["group_count"] >= 3
@@ -1911,7 +1908,7 @@ class TestTrivialMethodGrouping:
         group_docs = [d for d in docs if d.metadata.get("node_type") == "method_group"]
         assert len(group_docs) >= 1
         assert any("// Method group:" in d.text for d in group_docs), (
-            f"Expected '// Method group:' in group text"
+            "Expected '// Method group:' in group text"
         )
 
     def test_two_trivial_methods_not_grouped(self, tmp_path):
@@ -2014,7 +2011,7 @@ class TestTrivialMethodGrouping:
         ]
         # BigMethod should be emitted individually (not grouped)
         assert len(big_docs) == 1, (
-            f"BigMethod should be emitted as defProc, not grouped"
+            "BigMethod should be emitted as defProc, not grouped"
         )
         # The trivial methods on each side of BigMethod should be grouped
         # (3 before and 3 after, each meeting the >= 3 threshold)
@@ -2241,7 +2238,7 @@ class TestClassNameResolution:
             and "DoStuff" in d.text
         ]
         assert len(dostuff_docs) >= 1
-        class_line = [l for l in dostuff_docs[0].text.split("\n") if "// Class:" in l]
+        class_line = [line for line in dostuff_docs[0].text.split("\n") if "// Class:" in line]
         assert len(class_line) == 1
         # Should contain something like "TMyClass = class(TObject)"
         assert "class" in class_line[0].lower(), (
@@ -2369,7 +2366,7 @@ class TestClassNameResolution:
 
         # Bark should have TDog class context, not TCat
         bark_class_lines = [
-            l for l in bark_docs[0].text.split("\n") if "// Class:" in l
+            line for line in bark_docs[0].text.split("\n") if "// Class:" in line
         ]
         assert len(bark_class_lines) == 1
         assert "TDog" in bark_class_lines[0]
@@ -2377,7 +2374,7 @@ class TestClassNameResolution:
 
         # Meow should have TCat class context, not TDog
         meow_class_lines = [
-            l for l in meow_docs[0].text.split("\n") if "// Class:" in l
+            line for line in meow_docs[0].text.split("\n") if "// Class:" in line
         ]
         assert len(meow_class_lines) == 1
         assert "TCat" in meow_class_lines[0]
@@ -2400,7 +2397,7 @@ class TestClassNameResolution:
             # At least some should have class context (it's a class-heavy file)
             with_class = [d for d in method_docs if "// Class:" in d.text]
             assert len(with_class) > 0, (
-                f"Expected some methods to have class context in base42.classes.pas"
+                "Expected some methods to have class context in base42.classes.pas"
             )
 
 
@@ -2547,7 +2544,7 @@ class TestTinyDeclSectionSuppression:
         )
         # The surviving declSection should contain the private fields
         assert any("FConnectionString" in d.text for d in decl_sections), (
-            f"The large private declSection should contain 'FConnectionString'"
+            "The large private declSection should contain 'FConnectionString'"
         )
 
     def test_decl_section_without_class_summary_preserved(self, tmp_path):
@@ -2646,7 +2643,7 @@ class TestTinyDeclSectionSuppression:
         # Confirm class_summary exists (the suppression depends on it)
         summaries = [d for d in docs if d.metadata.get("node_type") == "class_summary"]
         assert len(summaries) >= 1, (
-            f"Splash.pas should have a class_summary for TfrmSplash"
+            "Splash.pas should have a class_summary for TfrmSplash"
         )
 
 
@@ -2816,7 +2813,7 @@ class TestClassOverviewNaturalLanguage:
             )
         text = overviews[0].text
         # The natural-language summary sentence should mention the class name
-        assert "TMyClass" in text, f"class_overview should contain 'TMyClass'"
+        assert "TMyClass" in text, "class_overview should contain 'TMyClass'"
 
     def test_overview_mentions_parent_class(self, tmp_path):
         """class_overview NL sentence should mention the parent class."""
@@ -2829,7 +2826,7 @@ class TestClassOverviewNaturalLanguage:
             pytest.skip("no class_overview produced")
         text = overviews[0].text
         assert "TBaseClass" in text, (
-            f"class_overview should mention parent class 'TBaseClass'"
+            "class_overview should mention parent class 'TBaseClass'"
         )
 
     def test_overview_mentions_member_counts(self, tmp_path):
@@ -2843,9 +2840,9 @@ class TestClassOverviewNaturalLanguage:
             pytest.skip("no class_overview produced")
         text = overviews[0].text
         # Should mention "fields" and "methods" somewhere
-        assert "fields" in text.lower(), f"class_overview should mention 'fields' count"
+        assert "fields" in text.lower(), "class_overview should mention 'fields' count"
         assert "methods" in text.lower(), (
-            f"class_overview should mention 'methods' count"
+            "class_overview should mention 'methods' count"
         )
 
     def test_overview_mentions_delphi_class(self, tmp_path):
@@ -2859,7 +2856,7 @@ class TestClassOverviewNaturalLanguage:
             pytest.skip("no class_overview produced")
         text = overviews[0].text
         assert "Delphi class" in text, (
-            f"class_overview should contain 'Delphi class' for semantic matching"
+            "class_overview should contain 'Delphi class' for semantic matching"
         )
 
     def test_overview_mentions_properties(self, tmp_path):
@@ -2873,7 +2870,7 @@ class TestClassOverviewNaturalLanguage:
             pytest.skip("no class_overview produced")
         text = overviews[0].text
         assert "properties" in text.lower() or "property" in text.lower(), (
-            f"class_overview should mention properties when the class has them"
+            "class_overview should mention properties when the class has them"
         )
 
     def test_real_file_ordersDM_class_overview_has_nl_summary(self):
@@ -2891,10 +2888,10 @@ class TestClassOverviewNaturalLanguage:
         # Should have the NL sentence mentioning TdmOrders
         assert "TdmOrders" in text
         assert "Delphi class" in text, (
-            f"class_overview for TdmOrders should contain 'Delphi class'"
+            "class_overview for TdmOrders should contain 'Delphi class'"
         )
         assert "TDataModule" in text, (
-            f"class_overview should mention parent class TDataModule"
+            "class_overview should mention parent class TDataModule"
         )
 
     def test_real_file_base42_class_overview_has_nl_summary(self):
@@ -2909,7 +2906,7 @@ class TestClassOverviewNaturalLanguage:
             pytest.skip("no class_overview produced for base42.classes.pas")
         # At least one overview should have the NL sentence
         has_nl = any("Delphi class" in d.text for d in overviews)
-        assert has_nl, f"At least one class_overview should contain 'Delphi class'"
+        assert has_nl, "At least one class_overview should contain 'Delphi class'"
 
 
 class TestCommentSuppressionInClasses:
@@ -2975,7 +2972,7 @@ class TestCommentSuppressionInClasses:
         assert len(summaries) >= 1, "Should have at least one class_summary"
         all_text = " ".join(d.text for d in summaries)
         assert "documentation comment" in all_text, (
-            f"class_summary should contain the comment text"
+            "class_summary should contain the comment text"
         )
 
     def test_standalone_comment_outside_class_preserved(self, tmp_path):

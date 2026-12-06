@@ -17,9 +17,6 @@ Coverage targets:
   multi-repo config, branch overlay caller (no manifest → always Case C)
 """
 
-import pytest
-from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -171,7 +168,7 @@ def _determine_actions(
                     if git_head_fn
                     else stored_commit
                 )
-            except GitError as exc:
+            except GitError:
                 continue  # Case C fallback
 
             if current_commit == stored_commit:
@@ -404,12 +401,6 @@ class TestFileKeyToGitPath:
         assert result == "delphi_src/Unit1.pas"
 
     def test_no_git_prefix_returns_relative(self):
-        entry = {
-            **_make_entry(".", "."),
-            "_git_prefix": ".",
-        }
-        # canon prefix from path="../fake/repo/." → last segment = "."
-        # Actually path is REPO_PATH+"/" + "." => we need a specific case
         # Use a path whose last segment is the prefix
         entry2 = _make_entry("mydir", "")
         # _get_canonical_prefix("REPO_PATH/mydir") → "mydir"

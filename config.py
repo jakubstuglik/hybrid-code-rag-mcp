@@ -17,7 +17,6 @@
 # the index-specific config on top.
 # ================================================================
 
-from pathlib import Path
 
 # ════════════════════════════════════════════════════════════════════
 # 1. INDEX-SPECIFIC DEFAULTS
@@ -813,9 +812,9 @@ DIFF_FULL_REINDEX_THRESHOLD = 0.5
 
 def get_index_path() -> str:
     """Get the full index path based on BASE_PATH and MODEL_PATH."""
-    return f"{BASE_PATH}/{MODEL_PATH}"
+    return f"{BASE_PATH}/{MODEL_PATH}"  # noqa: F821  # BASE_PATH is injected by config_loader
 
 
 def get_qdrant_path() -> str:
     """Get the Qdrant index path (for migration purposes)."""
-    return f"{BASE_PATH}/{MODEL_PATH}"
+    return f"{BASE_PATH}/{MODEL_PATH}"  # noqa: F821  # BASE_PATH is injected by config_loader

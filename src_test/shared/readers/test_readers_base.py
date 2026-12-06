@@ -14,7 +14,7 @@ import hashlib
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 import pytest
 

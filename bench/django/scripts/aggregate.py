@@ -34,7 +34,7 @@ CATEGORY_LABELS = {
 
 
 def load_jsonl(path: Path) -> list[dict]:
-    return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def category_of(row: dict, key_index: dict[str, dict] | None) -> str:

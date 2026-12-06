@@ -10,10 +10,7 @@ Tests cover:
 """
 
 import json
-import sys
-from io import StringIO
 
-import pytest
 
 import shared.validation.output as output_module
 from shared.validation.models import PassCriteria, TestCase, TestResult

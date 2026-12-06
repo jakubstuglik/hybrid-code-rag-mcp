@@ -17,7 +17,6 @@ import gc
 import json
 import queue
 import shutil
-import subprocess
 import threading
 import uuid
 import time
@@ -38,7 +37,6 @@ from shared.embedding import (
     get_embed_model,
     get_embed_backend_family,
     check_provenance_for_indexing,
-    check_provenance_for_query,
     set_collection_provenance,
     embed_dense_batch,
     embed_sparse_batch,
@@ -50,7 +48,6 @@ from shared.embedding import (
     validate_device_config,
     uses_tei_container,
 )
-from shared.indexing import load_all_sources
 from shared.manifest import (
     compute_file_hash,
     filter_out_gitignored,
@@ -93,7 +90,7 @@ from shared.sql_dialect import (
     sql_dialect_for_file,
 )
 from typing import Callable, Any
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 # Sentinel for build_branch_resolver() default arg (distinguish "not passed" from None)
 _SENTINEL: Any = object()
@@ -970,7 +967,6 @@ def determine_actions(
         get_branch_head,
         validate_git_repo,
     )
-    from shared.manifest import _get_canonical_prefix
     from shared.manifest import make_repo_key, migrate_repo_commits
 
     actions: dict[str, list] = {"add": [], "modify": [], "delete": []}
@@ -2144,7 +2140,6 @@ def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
     The log prefix comes from the manifest ``kind`` (inferred for old manifests).
     """
     from qdrant_client import models
-    from shared.git_ops import sanitize_branch_name
     from shared.overlay import overlay_histogram_path, overlay_kind_from_manifest
 
     index_path = Path(config.get_index_path()).resolve()
@@ -4118,12 +4113,6 @@ if _ui_chunk_context:
 
 def run_dry_run():
     """Run in dry-run mode: compute file actions without embedding."""
-    from config_loader import get_repo_groups, resolve_source_entries
-    from shared.manifest import (
-        compute_file_hash,
-        is_excluded,
-        normalize_file_key,
-    )
 
     log("[DRY-RUN] Computing file actions without embedding...")
     log_raw()

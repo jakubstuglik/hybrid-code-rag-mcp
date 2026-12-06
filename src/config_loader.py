@@ -1,11 +1,10 @@
 import os
-import sys
 import types
 from pathlib import Path
 from typing import Any, List
 from importlib.util import spec_from_file_location, module_from_spec
 
-from shared.log import log_warn, log_error
+from shared.log import log_warn
 from shared.manifest import make_repo_key
 from shared.sql_dialect import canonical_sql_dialect
 
