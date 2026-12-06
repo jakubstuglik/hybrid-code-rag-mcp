@@ -66,8 +66,8 @@ for _p in (_root, _here):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from config_loader import get_config, get_repo_groups
-from guard_common import (
+from config_loader import get_config, get_repo_groups  # noqa: E402  # sys.path is set up above
+from guard_common import (  # noqa: E402  # sys.path is set up above
     find_process,
     kill_process_tree,
     process_start_time,
@@ -76,7 +76,7 @@ from guard_common import (
     reset_sightings,
     write_state,
 )
-from shared.git_ops import _run_git, GitError
+from shared.git_ops import _run_git, GitError  # noqa: E402  # sys.path is set up above
 
 MAX_SKIPS_BEFORE_KILL = 3
 

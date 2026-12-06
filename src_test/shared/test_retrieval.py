@@ -6,7 +6,15 @@ import types
 
 from llama_index.core.vector_stores.types import VectorStoreQueryMode
 
-from shared.retrieval import build_retriever_kwargs, hybrid_prefetch_k
+from shared.retrieval import (
+    add_symbol_candidates,
+    aretrieve_with_symbol_lookup,
+    build_retriever_kwargs,
+    fetch_symbol_candidates,
+    hybrid_prefetch_k,
+    merge_symbol_candidates,
+    query_symbol_names,
+)
 
 
 def _cfg(**kw):
@@ -39,15 +47,6 @@ def test_dense_ignores_prefetch_and_passes_filter():
 
 
 # ── symbol lookup ─────────────────────────────────────────────
-
-from shared.retrieval import (
-    add_symbol_candidates,
-    aretrieve_with_symbol_lookup,
-    fetch_symbol_candidates,
-    merge_symbol_candidates,
-    query_symbol_names,
-)
-
 
 class _N:
     def __init__(self, nid):

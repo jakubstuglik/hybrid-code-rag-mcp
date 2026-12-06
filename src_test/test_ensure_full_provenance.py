@@ -14,8 +14,8 @@ for _p in (str(_ROOT / "src_test"), str(_SRC), str(_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from _index_rag_loader import load_index_rag, make_fake_config  # noqa: E402
-from shared import index_meta as im  # noqa: E402
+from _index_rag_loader import load_index_rag, make_fake_config  # noqa: E402  # sys.path is set up above
+from shared import index_meta as im  # noqa: E402  # sys.path is set up above
 
 DIM = 8
 

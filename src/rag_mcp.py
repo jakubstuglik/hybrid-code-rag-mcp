@@ -5,6 +5,12 @@ MCP_SERVER_NAME, MCP_HOST, MCP_PORT)."""
 
 import os
 import sys
+import argparse
+import asyncio
+import logging
+import time
+from pathlib import Path
+from typing import Annotated
 
 # Ensure the project root (for `import config`) and src/ (for `import shared`,
 # `import config_loader`, etc.) are on sys.path when this script is invoked
@@ -15,18 +21,12 @@ for _p in (_root, _here):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import argparse
-import asyncio
-import logging
-import time
-from pathlib import Path
-from typing import Annotated
 
-import config_loader
-from shared.log import configure as log_configure, log, log_error
-from shared.qdrant_client import get_qdrant_client
-from shared.docker_utils import ensure_qdrant_running, ensure_tei_running
-from shared.index_meta import ProvenanceMismatchError  # noqa: E402
+import config_loader  # noqa: E402  # sys.path is set up above
+from shared.log import configure as log_configure, log, log_error  # noqa: E402  # sys.path is set up above
+from shared.qdrant_client import get_qdrant_client  # noqa: E402  # sys.path is set up above
+from shared.docker_utils import ensure_qdrant_running, ensure_tei_running  # noqa: E402  # sys.path is set up above
+from shared.index_meta import ProvenanceMismatchError  # noqa: E402  # sys.path is set up above
 
 # Shown to MCP clients as the ``query`` parameter description of the search
 # tool. Embeddings and the reranker work best in English, whatever language

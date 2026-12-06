@@ -27,6 +27,7 @@ using, so concurrent adaptive queries stay independent. The MCP server and
 the validation runner both go through these helpers.
 """
 
+import re as _re
 from typing import Any, Dict, List, Optional, Tuple
 
 
@@ -185,8 +186,6 @@ def retriever_ready_message(
 # query names code identifiers, the chunks whose reader metadata declares
 # exactly that name are fetched directly by a payload filter and added to the
 # pool; the reranker then decides (its declared-name rules apply as usual).
-
-import re as _re
 
 # "struct foo", "enum bar_flags", "class Baz", "macro FOO" ...
 _KEYWORD_TARGET = _re.compile(

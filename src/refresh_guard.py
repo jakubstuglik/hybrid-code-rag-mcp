@@ -54,7 +54,7 @@ _here = os.path.dirname(os.path.abspath(__file__))
 if _here not in sys.path:
     sys.path.insert(0, _here)
 
-from guard_common import (  # noqa: E402
+from guard_common import (  # noqa: E402  # sys.path is set up above
     GuardLock,
     find_process,
     kill_process_tree,
@@ -64,7 +64,7 @@ from guard_common import (  # noqa: E402
     reset_sightings,
     write_state,
 )
-from shared.index_write_lock import EXIT_LOCKED  # noqa: E402
+from shared.index_write_lock import EXIT_LOCKED  # noqa: E402  # sys.path is set up above
 
 # ── Constants ────────────────────────────────────────────────────────────────
 

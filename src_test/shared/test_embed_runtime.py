@@ -18,7 +18,7 @@ _SRC = Path(__file__).resolve().parents[2] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from shared import embedding as emb  # noqa: E402
+from shared import embedding as emb  # noqa: E402  # sys.path is set up above
 
 PREFIX = "Represent this query for searching relevant code: "
 

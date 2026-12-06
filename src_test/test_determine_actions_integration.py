@@ -17,6 +17,13 @@ IMPORTANT: Any test commits are cleaned up with git reset --hard origin/develop.
 import sys
 import pytest
 from pathlib import Path
+from shared.git_ops import (
+    get_branch_head,
+    diff_commits,
+    validate_git_repo,
+    GitError,
+)
+from shared.manifest import _get_canonical_prefix, make_repo_key
 
 # Ensure src/ and project root are on sys.path
 _here = Path(__file__).parent
@@ -47,13 +54,6 @@ pytestmark = pytest.mark.skipif(
 # Imports from project modules (safe after sys.path setup)
 # ─────────────────────────────────────────────────────────────────────────────
 
-from shared.git_ops import (  # noqa: E402
-    get_branch_head,
-    diff_commits,
-    validate_git_repo,
-    GitError,
-)
-from shared.manifest import _get_canonical_prefix, make_repo_key  # noqa: E402
 
 
 # ─────────────────────────────────────────────────────────────────────────────

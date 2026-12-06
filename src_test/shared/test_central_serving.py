@@ -22,13 +22,13 @@ for _p in (str(_ROOT / "src"), str(_ROOT)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from qdrant_client import QdrantClient, models  # noqa: E402
+from qdrant_client import QdrantClient, models  # noqa: E402  # sys.path is set up above
 
-from shared import index_meta as im  # noqa: E402
-from shared import index_state  # noqa: E402
-from shared.overlay import overlay_manifest_filename  # noqa: E402
+from shared import index_meta as im  # noqa: E402  # sys.path is set up above
+from shared import index_state  # noqa: E402  # sys.path is set up above
+from shared.overlay import overlay_manifest_filename  # noqa: E402  # sys.path is set up above
 
-from src_test.shared.test_index_meta import DIM, FakeEmbed, NoMetadataClient  # noqa: E402
+from src_test.shared.test_index_meta import DIM, FakeEmbed, NoMetadataClient  # noqa: E402  # sys.path is set up above
 
 COLL = "unit_test_collection"
 

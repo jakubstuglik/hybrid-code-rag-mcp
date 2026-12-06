@@ -43,24 +43,24 @@ for _p in (_root, _here):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from shared.validation.loader import load_test_cases
-from shared.validation.output import (
+from shared.validation.loader import load_test_cases  # noqa: E402  # sys.path is set up above
+from shared.validation.output import (  # noqa: E402  # sys.path is set up above
     get_categories,
     output_bilingual_json,
     output_json,
     print_bilingual_summary,
     print_results,
 )
-from shared.reranker import rerank_profiles_for_config
-from shared.query_shape import adaptive_result_fields
-from shared.validation.runner import (
+from shared.reranker import rerank_profiles_for_config  # noqa: E402  # sys.path is set up above
+from shared.query_shape import adaptive_result_fields  # noqa: E402  # sys.path is set up above
+from shared.validation.runner import (  # noqa: E402  # sys.path is set up above
     attach_diagnostic,
     setup,
     run_query,
     evaluate_test,
     parse_overrides,
 )
-from shared.validation.models import TestCase, TestResult
+from shared.validation.models import TestCase, TestResult  # noqa: E402  # sys.path is set up above
 
 
 def _configured_validation_tests_file(config_name: str):

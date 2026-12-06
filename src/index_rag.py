@@ -4,15 +4,6 @@ Main entry point for RAG indexer.
 
 import os
 import sys
-
-# Ensure the project root (for `import config`) and src/ (for `import shared`,
-# `import config_loader`, etc.) are on sys.path when this script is invoked
-# directly as `python src/index_rag.py` from the project root.
-_here = os.path.dirname(os.path.abspath(__file__))
-_root = os.path.dirname(_here)
-for _p in (_root, _here):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
 import gc
 import json
 import queue
@@ -24,16 +15,27 @@ from datetime import datetime
 from pathlib import Path
 from contextlib import contextmanager
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+import argparse
+from typing import Callable, Any
+from dataclasses import dataclass
+
+# Ensure the project root (for `import config`) and src/ (for `import shared`,
+# `import config_loader`, etc.) are on sys.path when this script is invoked
+# directly as `python src/index_rag.py` from the project root.
+_here = os.path.dirname(os.path.abspath(__file__))
+_root = os.path.dirname(_here)
+for _p in (_root, _here):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 os.environ["TORCHVISION_DISABLE_META_REGISTRATIONS"] = "1"
 
-import argparse
 
-import config_loader
-from config_loader import resolve_source_entries
-from shared.log import log, log_raw, log_error, log_warn
-from shared.version import __version__ as HCR_VERSION
-from shared.embedding import (
+import config_loader  # noqa: E402  # needs sys.path and env var set above
+from config_loader import resolve_source_entries  # noqa: E402  # needs sys.path and env var set above
+from shared.log import log, log_raw, log_error, log_warn  # noqa: E402  # needs sys.path and env var set above
+from shared.version import __version__ as HCR_VERSION  # noqa: E402  # needs sys.path and env var set above
+from shared.embedding import (  # noqa: E402  # needs sys.path and env var set above
     get_embed_model,
     get_embed_backend_family,
     check_provenance_for_indexing,
@@ -48,7 +50,7 @@ from shared.embedding import (
     validate_device_config,
     uses_tei_container,
 )
-from shared.manifest import (
+from shared.manifest import (  # noqa: E402  # needs sys.path and env var set above
     compute_file_hash,
     filter_out_gitignored,
     find_source_files,
@@ -56,26 +58,26 @@ from shared.manifest import (
     resolve_key_to_disk_path,
     validate_source_dirs,
 )
-from shared.qdrant_client import get_qdrant_client, get_qdrant_url
-from shared.upsert_batching import DEFAULT_MAX_UPSERT_BYTES, upsert_in_batches
-from shared.docker_utils import ensure_qdrant_running, ensure_tei_running
-from shared.hybrid_embed import (
+from shared.qdrant_client import get_qdrant_client, get_qdrant_url  # noqa: E402  # needs sys.path and env var set above
+from shared.upsert_batching import DEFAULT_MAX_UPSERT_BYTES, upsert_in_batches  # noqa: E402  # needs sys.path and env var set above
+from shared.docker_utils import ensure_qdrant_running, ensure_tei_running  # noqa: E402  # needs sys.path and env var set above
+from shared.hybrid_embed import (  # noqa: E402  # needs sys.path and env var set above
     get_sqlite_path,
     init_sqlite_db,
     save_dense_vectors_sqlite,
     read_dense_vectors_sqlite,
     cleanup_sqlite,
 )
-from shared.chunk_pool import ChunkPool, ChunkHistogram
-from shared.readers.ui_reader import configure_ui_chunk_context  # noqa: E402
-from shared.symbol_policy import configure_symbol_policy  # noqa: E402
-from shared.manifest_saver import (  # noqa: E402
+from shared.chunk_pool import ChunkPool, ChunkHistogram  # noqa: E402  # needs sys.path and env var set above
+from shared.readers.ui_reader import configure_ui_chunk_context  # noqa: E402  # needs sys.path and env var set above
+from shared.symbol_policy import configure_symbol_policy  # noqa: E402  # needs sys.path and env var set above
+from shared.manifest_saver import (  # noqa: E402  # needs sys.path and env var set above
     ManifestSaver,
     manifest_save_interval,
     read_json_file,
     write_manifest_file,
 )
-from shared.pending_points import (  # noqa: E402
+from shared.pending_points import (  # noqa: E402  # needs sys.path and env var set above
     JOURNAL_SUFFIX,
     PendingJournal,
     PendingRecoveryError,
@@ -84,13 +86,11 @@ from shared.pending_points import (  # noqa: E402
     remove_journal,
     unresolved_keys,
 )
-from shared.sql_dialect import (
+from shared.sql_dialect import (  # noqa: E402  # needs sys.path and env var set above
     manifest_dialect_fields,
     sql_dialect_changed,
     sql_dialect_for_file,
 )
-from typing import Callable, Any
-from dataclasses import dataclass
 
 # Sentinel for build_branch_resolver() default arg (distinguish "not passed" from None)
 _SENTINEL: Any = object()
@@ -4356,7 +4356,7 @@ if args.dry_run:
 # directory) take an exclusive per-index lock (see shared.index_write_lock).
 # This process is the sole owner of that lock: it holds it until exit.
 # --dry-run, --help and --version never reach here.
-from shared.index_write_lock import EXIT_LOCKED, IndexLocked, acquire_write_lock
+from shared.index_write_lock import EXIT_LOCKED, IndexLocked, acquire_write_lock  # noqa: E402  # dry-run returned above; only write runs lock
 
 _index_lock = None
 try:

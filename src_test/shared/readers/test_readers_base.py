@@ -20,6 +20,7 @@ import pytest
 
 from shared.manifest import compute_file_hash
 from shared.readers._base import (
+    decompose_identifier,
     get_file_datetime,
     read_file_with_encoding,
     read_file_with_encoding_and_bytes,
@@ -612,8 +613,6 @@ class TestIntegration:
 # ────────────────────────────────────────────────
 # decompose_identifier()
 # ────────────────────────────────────────────────
-
-from shared.readers._base import decompose_identifier
 
 
 class TestDecomposeIdentifier:

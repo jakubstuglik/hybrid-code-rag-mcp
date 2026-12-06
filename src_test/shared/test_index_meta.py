@@ -22,10 +22,10 @@ _SRC = Path(__file__).resolve().parents[2] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from qdrant_client import QdrantClient, models  # noqa: E402
+from qdrant_client import QdrantClient, models  # noqa: E402  # sys.path is set up above
 
-from shared import index_meta as im  # noqa: E402
-from shared.branch_dedup import build_branch_filter  # noqa: E402
+from shared import index_meta as im  # noqa: E402  # sys.path is set up above
+from shared.branch_dedup import build_branch_filter  # noqa: E402  # sys.path is set up above
 
 DIM = 8
 
