@@ -235,11 +235,9 @@ python src/git_pull_guard.py --config config_myproject
 
 The repository is public and pushed history is permanent. Before pushing a branch or a
 tag to a public remote, scan every commit being pushed (diffs, commit messages, changed
-paths, tag names and tag messages) for private names: machine, user and company names
-and the names of private projects. Do this by hand every time. The author also runs an
-untracked local pre-push hook that scans the range automatically; it is a safety net, not
-a replacement for the manual scan. Keep the list of names, and hashes of it, out of the
-repository.
+paths, tag names and tag messages, and author/committer identities with
+`git log --format='%an %ae %cn %ce'`) for private names. Do this by hand every time.
+Keep the list of names, and hashes of it, out of the repository.
 
 ### Releases
 
@@ -312,8 +310,9 @@ must follow the `sys.path` bootstrap, `# noqa: BLE001  # <why>` for a blind
 `except Exception`. An `except Exception` that stays must also log: `log_warn` when
 the failure changes a decision or the user should know, `log_debug(..., exc_info=True)`
 for probes and hot paths (see Logging). `src_test/test_except_handlers_log.py` enforces
-this for `src/` and `hybrid_code_rag_mcp/`; its small allowlist names the exceptions (the
-logger itself, and handlers that hand the error to another thread or to `check.errors`).
+this for `src/` and `hybrid_code_rag_mcp/`. The allowlist is per handler (file, function,
+index of the handler in that function) and names the exceptions (the logger itself, and
+handlers that hand the error to another thread, to `check.errors`, or re-raise on every path).
 A stale `# noqa` fails CI (RUF100).
 
 ```bash
@@ -402,20 +401,21 @@ log("Starting indexing...")          # [2026-03-06 14:23:05] Starting indexing..
 log_raw("=" * 70)                    # ======...  (no timestamp, for tables/separators)
 log_error("File not found: x.pas")   # [2026-03-06 14:23:05] [ERROR] File not found: x.pas
 log_warn("Skipping empty file")      # [2026-03-06 14:23:05] [WARN] Skipping empty file
-log_debug("probe failed", exc_info=True)  # [..] [DEBUG] ...  only when HCR_DEBUG=1
+log_debug("probe failed", exc_info=True)  # [..] [DEBUG] ...  only when HCR_DEBUG is 1/true/yes/on
 ```
 
 Guidelines:
 - **Operational messages** use `log()` (timestamped) -- progress, status changes, completion
 - **Tables and summaries** use `log_raw()` (no timestamp) -- formatting, separators, blank lines
 - **Errors** use `log_error()`, **warnings** use `log_warn()`
-- **Debug** output uses `log_debug()`: silent unless the environment sets `HCR_DEBUG=1`, then it goes to the same stream and tee as the rest. Use it for probes and hot paths that swallow an expected failure (per file, per sample, per query); call it with `exc_info=True` inside the `except` block to get the traceback. The launcher package `hybrid_code_rag_mcp` cannot import `shared.log` and has the same two helpers in `hybrid_code_rag_mcp/_log.py` (stderr)
+- **Debug** output uses `log_debug()`: silent unless the environment sets `HCR_DEBUG` to `1`, `true`, `yes` or `on` (case-insensitive), then it goes to the same stream and tee as the rest. Use it for probes and hot paths that swallow an expected failure (per file, per sample, per query); call it with `exc_info=True` inside the `except` block to get the traceback. The launcher package `hybrid_code_rag_mcp` cannot import `shared.log` and has the same two helpers in `hybrid_code_rag_mcp/_log.py` (stderr)
 - **MCP server** calls `configure(stream=sys.stderr)` at startup (required for stdio JSON-RPC transport)
 - All output is flushed immediately (important for long indexing runs)
 - The only file that legitimately uses `print()` is `shared/log.py` itself
 
 ### Error Handling
 
+- Use try/except with a specific exception type when the possible errors are known
 - Include informative error messages
 - Use `log_warn()` or `log_error()` from `shared.log` for error output
 

@@ -28,8 +28,9 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 ## [Unreleased]
 
 ### Added
-- `HCR_DEBUG=1` prints `[DEBUG]` lines with tracebacks for failures that the
-  indexer, the MCP server and the launcher otherwise swallow. Off by default.
+- `HCR_DEBUG` set to `1`, `true`, `yes` or `on` (case-insensitive) prints `[DEBUG]`
+  lines with tracebacks for failures that the indexer, the MCP server and the
+  launcher otherwise swallow. Off by default.
 
 ### Changed
 - `config.py` no longer imports `Path` (it was unused). A private config that does

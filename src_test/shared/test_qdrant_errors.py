@@ -40,8 +40,10 @@ class _Client:
 
 
 class TestIsNotFound:
-    def test_status_code(self):
-        assert is_not_found_error(_NotFound("x"))
+    def test_status_code_needs_collection_wording(self):
+        assert is_not_found_error(_NotFound("Not found: Collection `c` doesn't exist!"))
+        assert not is_not_found_error(_NotFound("x"))
+        assert not is_not_found_error(_NotFound("404 Not Found"))
 
     def test_text(self):
         assert is_not_found_error(Exception("Collection `c` doesn't exist!"))
@@ -54,17 +56,21 @@ class TestIsNotFound:
 
 class TestLogUnreadable:
     def test_not_found_is_silent_by_default(self, out):
-        log_unreadable("Could not read c", _NotFound("gone"))
+        log_unreadable("Could not read c", _NotFound("Not found: Collection `c` doesn't exist!"))
         assert out.getvalue() == ""
 
     def test_not_found_shows_with_debug(self, out, monkeypatch):
         monkeypatch.setenv("HCR_DEBUG", "1")
-        log_unreadable("Could not read c", _NotFound("gone"))
+        log_unreadable("Could not read c", _NotFound("Not found: Collection `c` doesn't exist!"))
         assert "[DEBUG] Could not read c: collection not found" in out.getvalue()
 
     def test_other_errors_warn(self, out):
         log_unreadable("Could not read c", ConnectionError("connection refused"))
         assert "[WARN] Could not read c: connection refused" in out.getvalue()
+
+    def test_bare_http_404_warns(self, out):
+        log_unreadable("Could not read c", _NotFound("404 Not Found"))
+        assert "[WARN]" in out.getvalue()
 
 
 class TestDecisionHandlers:
@@ -75,7 +81,7 @@ class TestDecisionHandlers:
         assert "[WARN]" in out.getvalue()
 
     def test_has_points_false_and_quiet_for_a_new_collection(self, out):
-        assert collection_has_points(_Client(_NotFound("gone")), "c") is False
+        assert collection_has_points(_Client(_NotFound("Not found: Collection `c` doesn't exist!")), "c") is False
         assert out.getvalue() == ""
 
     def test_vector_params_none_and_warns(self, out):
@@ -91,5 +97,5 @@ class TestDecisionHandlers:
         assert "[WARN]" in out.getvalue()
 
     def test_collection_mode_unknown_and_quiet_for_a_new_collection(self, out):
-        assert detect_collection_mode(_Client(_NotFound("gone")), "c") == "unknown"
+        assert detect_collection_mode(_Client(_NotFound("Not found: Collection `c` doesn't exist!")), "c") == "unknown"
         assert out.getvalue() == ""

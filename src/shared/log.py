@@ -8,7 +8,7 @@ Usage:
     log_raw("=" * 70)                    # ======...  (no timestamp, for tables)
     log_error("File not found: x.pas")   # [2026-03-06 14:23:05] [ERROR] File not found: x.pas
     log_warn("Skipping empty file")      # [2026-03-06 14:23:05] [WARN] Skipping empty file
-    log_debug("probe failed", exc_info=True)  # [..] [DEBUG] ... only when HCR_DEBUG=1
+    log_debug("probe failed", exc_info=True)  # [..] [DEBUG] ... only when HCR_DEBUG is 1/true/yes/on
 
 To redirect all output to stderr (e.g., MCP stdio transport):
     from shared.log import configure
@@ -135,15 +135,20 @@ def log_warn(msg: str) -> None:
     _emit(f"[{_timestamp()}] [WARN] {msg}")
 
 
+def _debug_enabled() -> bool:
+    """True when ``HCR_DEBUG`` is 1, true, yes or on (case-insensitive)."""
+    return os.environ.get("HCR_DEBUG", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def log_debug(msg: str, exc_info: bool = False) -> None:
-    """Print a timestamped debug line, only when the environment sets ``HCR_DEBUG=1``.
+    """Print a timestamped debug line when ``HCR_DEBUG`` is 1, true, yes or on.
 
     Same stream and tee as the other log functions. For handlers that swallow an
     expected failure on a hot path or a probe: silent by default, one line (plus the
     traceback with ``exc_info=True``, call it from inside the ``except`` block) when
     debugging. Never raises.
     """
-    if os.environ.get("HCR_DEBUG") != "1":
+    if not _debug_enabled():
         return
     try:
         text = f"[{_timestamp()}] [DEBUG] {msg}"

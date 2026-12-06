@@ -308,7 +308,7 @@ class TestLogWarn:
 
 
 class TestLogDebug:
-    """Tests for log_debug() - silent unless HCR_DEBUG=1."""
+    """Tests for log_debug() - silent unless HCR_DEBUG is 1/true/yes/on."""
 
     def test_silent_by_default(self, _reset_stream, monkeypatch):
         monkeypatch.delenv("HCR_DEBUG", raising=False)
@@ -319,6 +319,9 @@ class TestLogDebug:
         monkeypatch.setenv("HCR_DEBUG", "0")
         log_debug("probe failed")
         assert _reset_stream.getvalue() == ""
+        monkeypatch.setenv("HCR_DEBUG", "false")
+        log_debug("probe failed")
+        assert _reset_stream.getvalue() == ""
 
     def test_prints_when_enabled(self, _reset_stream, monkeypatch):
         monkeypatch.setenv("HCR_DEBUG", "1")
@@ -327,6 +330,14 @@ class TestLogDebug:
             r"\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\] \[DEBUG\] probe failed\n",
             _reset_stream.getvalue(),
         )
+
+    def test_prints_for_true_yes_on(self, _reset_stream, monkeypatch):
+        for value in ("true", "YES", "On"):
+            _reset_stream.seek(0)
+            _reset_stream.truncate(0)
+            monkeypatch.setenv("HCR_DEBUG", value)
+            log_debug("probe failed")
+            assert "[DEBUG] probe failed" in _reset_stream.getvalue(), value
 
     def test_exc_info_appends_traceback(self, _reset_stream, monkeypatch):
         monkeypatch.setenv("HCR_DEBUG", "1")

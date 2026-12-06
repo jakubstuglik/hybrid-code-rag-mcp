@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 from hybrid_code_rag_mcp import paths
-from hybrid_code_rag_mcp._log import log_debug
+from hybrid_code_rag_mcp._log import log_debug, log_warn
 
 QDRANT_VERSION = "1.17.0"  # same pin as the Docker image in shared/docker_utils.py
 LISTEN_HOST = "127.0.0.1"
@@ -132,8 +132,8 @@ def _pid_alive(pid: int) -> bool:
         import psutil
 
         return psutil.pid_exists(pid)
-    except Exception:  # noqa: BLE001  # best-effort: pid_exists probe failed
-        log_debug("pid_exists probe failed", exc_info=True)
+    except Exception as exc:  # noqa: BLE001  # best-effort: pid_exists probe failed
+        log_warn(f"pid_exists probe failed ({exc}); treating the process as not running")
         return False
 
 
@@ -191,8 +191,8 @@ def _is_qdrant_pid(pid: int) -> bool:
         import psutil
 
         return "qdrant" in psutil.Process(pid).name().lower()
-    except Exception:  # noqa: BLE001  # best-effort: could not inspect the process name
-        log_debug("could not inspect the process name", exc_info=True)
+    except Exception as exc:  # noqa: BLE001  # best-effort: could not inspect the process name
+        log_warn(f"could not inspect the process name ({exc}); treating it as not our Qdrant")
         return False
 
 
