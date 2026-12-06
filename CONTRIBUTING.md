@@ -30,7 +30,7 @@ ruff check .                                      # same as CI; must pass
 black src/shared/readers/kotlin_reader.py         # format the files you changed
 ```
 
-`ruff check .` uses the rules and the per-file baseline of existing findings in `[tool.ruff]` in `pyproject.toml`; it fails only on findings that are not in the baseline. The codebase is not lint-clean beyond that baseline, so please keep the files you touch clean (and shrink their baseline entry) rather than reformatting unrelated code.
+`ruff check .` uses the rules in `[tool.ruff]` in `pyproject.toml`, with no per-file ignores: fix a finding rather than ignoring it. A deliberate exception carries a line-level `# noqa: <code>  # <why>`; an unused `# noqa` fails the build. Please keep the files you touch clean rather than reformatting unrelated code.
 
 If you change chunking, also rebuild an index of a codebase you know and run its retrieval validation suite (`python src/validate_rag.py --config <name>`, see [docs/validation/validation-tests-guide.md](docs/validation/validation-tests-guide.md)) before and after the change. Retrieval quality is the real acceptance test for reader changes.
 

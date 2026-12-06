@@ -65,67 +65,17 @@ exclude = ["**/__pycache__"]
 
 # --- Lint (ruff) -----------------------------------------------------------
 # CI runs `ruff check .` (the version pinned in requirements/requirements_dev.txt).
-# The codebase was not lint-clean when these rules were enabled, so the existing
-# findings are recorded below as a baseline instead of being fixed in bulk: a rule
-# listed for a file is ignored in that file only, any other finding fails CI.
+# The tree is clean for these rules with no per-file ignores; keep it that way.
 # Formatting is not enforced here (there is no repo-wide `ruff format` run).
 [tool.ruff]
 target-version = "py311"
 
 [tool.ruff.lint]
-# E/F: pycodestyle errors and pyflakes. BLE: blind `except Exception` must carry
-# a reason (`# noqa: BLE001 - why`).
-select = ["E", "F", "BLE"]
+# E/F: pycodestyle errors and pyflakes. BLE: blind `except Exception` is flagged
+# unless it carries `# noqa: BLE001  # <why>` (and logs; see AGENTS.md).
+# E402 (import not at top): imports that must follow the `sys.path` bootstrap of
+# an entry script keep `# noqa: E402  # <why>`.
+# RUF100: an unused or stale `# noqa` comment fails the build.
+select = ["E", "F", "BLE", "RUF100"]
 # E501 (line length) is left to the formatter and is not enforced.
 ignore = ["E501"]
-
-# Baseline: findings that existed when ruff was added to CI, one entry per file
-# listing the rules that fire there. Never add an entry for new code. When you fix
-# the findings in a file, delete or shrink its entry. To re-measure, empty this
-# table and run `ruff check . --output-format concise`.
-# Unused `# noqa` comments (RUF100) are not checked in CI because a baselined rule
-# makes every `# noqa` for it in that file look unused. To find them, run
-#   ruff check . --isolated --select E,F,BLE,RUF100 --ignore E501
-[tool.ruff.lint.per-file-ignores]
-"bench/django/scripts/run_one.py" = ["BLE001"]
-"src/config_loader.py" = ["BLE001"]
-"src/git_pull_guard.py" = ["E402"]
-"src/index_rag.py" = ["BLE001", "E402"]
-"src/qdrant/vector_store.py" = ["BLE001"]
-"src/rag_mcp.py" = ["BLE001", "E402"]
-"src/shared/branch_dedup.py" = ["BLE001"]
-"src/shared/embedding.py" = ["BLE001"]
-"src/shared/git_ops.py" = ["BLE001"]
-"src/shared/gpu_stats.py" = ["BLE001"]
-"src/shared/index_meta.py" = ["BLE001"]
-"src/shared/index_state.py" = ["BLE001"]
-"src/shared/indexing.py" = ["BLE001"]
-"src/shared/log.py" = ["BLE001"]
-"src/shared/manifest.py" = ["BLE001"]
-"src/shared/readers/cpp_reader.py" = ["BLE001"]
-"src/shared/readers/csharp_reader.py" = ["BLE001"]
-"src/shared/readers/dfm_reader.py" = ["BLE001"]
-"src/shared/readers/dproj_reader.py" = ["BLE001"]
-"src/shared/readers/fr3_reader.py" = ["BLE001"]
-"src/shared/readers/go_reader.py" = ["BLE001"]
-"src/shared/readers/groovy_reader.py" = ["BLE001"]
-"src/shared/readers/java_reader.py" = ["BLE001"]
-"src/shared/readers/js_reader.py" = ["BLE001"]
-"src/shared/readers/kotlin_reader.py" = ["BLE001"]
-"src/shared/readers/pascal_reader.py" = ["BLE001"]
-"src/shared/readers/php_reader.py" = ["BLE001"]
-"src/shared/readers/python_reader.py" = ["BLE001"]
-"src/shared/readers/rust_reader.py" = ["BLE001"]
-"src/shared/readers/sql_reader.py" = ["BLE001"]
-"src/shared/readers/text_reader.py" = ["BLE001"]
-"src/shared/readers/ui_reader.py" = ["BLE001"]
-"src/shared/retrieval.py" = ["BLE001", "E402"]
-"src/shared/upsert_batching.py" = ["BLE001"]
-"src/shared/vram_cap.py" = ["BLE001"]
-"src/validate_rag.py" = ["BLE001", "E402"]
-"src_test/debug/dump_snippet.py" = ["BLE001"]
-"src_test/shared/readers/test_readers_base.py" = ["E402"]
-"src_test/shared/test_find_source_files.py" = ["BLE001"]
-"src_test/shared/test_retrieval.py" = ["E402"]
-"src_test/test_batch_delete_manifest.py" = ["BLE001"]
-"src_test/test_double_buffer.py" = ["BLE001"]

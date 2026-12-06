@@ -287,10 +287,14 @@ Install development dependencies (includes pytest, ruff, black, mypy):
 uv pip install -r requirements/requirements_dev.txt
 ```
 
-Run linting. CI runs exactly `ruff check .`; the rules and the per-file baseline of
-existing findings live in `[tool.ruff]` in `pyproject.toml`. A change must leave
-`ruff check .` clean. Do not add baseline entries for new code; when you fix the
-findings in a file, remove or shrink its entry.
+Run linting. CI runs exactly `ruff check .`; the rules live in `[tool.ruff]` in
+`pyproject.toml` and there are no per-file ignores. A change must leave
+`ruff check .` clean. Fix the finding instead of ignoring it. A deliberate exception
+needs a line-level comment with a reason: `# noqa: E402  # <why>` for an import that
+must follow the `sys.path` bootstrap, `# noqa: BLE001  # <why>` for a blind
+`except Exception`. An `except Exception` that stays must also log (`log_warn`, or
+a debug-level `logging` call with `exc_info=True` on a hot path), except inside
+`shared/log.py` itself. A stale `# noqa` fails CI (RUF100).
 
 ```bash
 ruff check .                       # same as CI
