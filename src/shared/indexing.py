@@ -1,3 +1,4 @@
+import logging
 from typing import Any, Dict, List, Tuple
 from pathlib import Path
 from collections import defaultdict
@@ -15,6 +16,8 @@ from shared.manifest import (
     normalize_file_key,
     resolve_key_to_disk_path,
 )
+
+_LOG = logging.getLogger(__name__)
 
 
 def load_all_sources(cfg: Any = None) -> Tuple[List[TextNode], Dict[str, dict]]:
@@ -99,7 +102,7 @@ def load_all_sources(cfg: Any = None) -> Tuple[List[TextNode], Dict[str, dict]]:
                     "hash": compute_file_hash(f),
                 }
             except Exception:  # noqa: BLE001  # best-effort: could not stat a source file; skipping it
-                pass
+                _LOG.debug("could not stat a source file; skipping it", exc_info=True)
 
         log(f"      Created {len(dir_nodes)} nodes")
         all_nodes.extend(dir_nodes)

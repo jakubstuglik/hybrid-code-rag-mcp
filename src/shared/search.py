@@ -13,10 +13,13 @@ the same ordered nodes and scores from the tool and from ``run_query``.
 
 from __future__ import annotations
 
+import logging
 import asyncio
 import os
 import time
 from typing import Any, Callable, Optional
+
+_LOG = logging.getLogger(__name__)
 
 # ``timeout`` omitted: read ``MCP_QUERY_TIMEOUT_SECONDS``, as the MCP tool did.
 _TIMEOUT_UNSET = object()
@@ -53,6 +56,7 @@ def _state_doc_from_index(index: Any, cfg: Any) -> Any:
     try:
         doc, _source = read_index_state(client, collection)
     except Exception:  # noqa: BLE001  # a missing client must not break search
+        _LOG.debug("could not read the index state document", exc_info=True)
         return None
     return doc
 

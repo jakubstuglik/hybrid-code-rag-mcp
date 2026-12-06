@@ -4,12 +4,15 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, List, Optional
+
+_LOG = logging.getLogger(__name__)
 
 # Extensions with a dedicated reader or useful as text (see shared/readers).
 DEFAULT_EXTENSIONS = [
@@ -98,6 +101,7 @@ def ram_gb() -> float:
 
         return round(psutil.virtual_memory().total / 2**30, 1)
     except Exception:  # noqa: BLE001  # best-effort: could not read total RAM through psutil
+        _LOG.debug("could not read total RAM through psutil", exc_info=True)
         return 0.0
 
 

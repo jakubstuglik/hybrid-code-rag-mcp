@@ -30,6 +30,8 @@ the validation runner both go through these helpers.
 import re as _re
 from typing import Any, Dict, List, Optional, Tuple
 
+from shared.log import log_warn
+
 
 def hybrid_prefetch_k(cfg: Any, fetch_k: int) -> int:
     """Per-leg candidate count for hybrid search (never below ``fetch_k``)."""
@@ -217,7 +219,8 @@ def _profiles_for(cfg: Any):
         from shared.reranker import rerank_profiles_for_config
 
         pset = rerank_profiles_for_config(cfg)
-    except Exception:  # noqa: BLE001  # lookup must never break search
+    except Exception as exc:  # noqa: BLE001  # lookup must never break search
+        log_warn(f"Rerank profile lookup failed: {exc}")
         pset = None
     _PROFILE_CACHE[id(cfg)] = (cfg, pset)
     return pset
@@ -372,7 +375,8 @@ def add_symbol_candidates(index: Any, nodes: list, query: str, cfg: Any, top_k: 
     if embedding is None:
         try:
             embedding = index._embed_model.get_query_embedding(query)
-        except Exception:  # noqa: BLE001  # best-effort: query embedding for symbol lookup failed
+        except Exception as exc:  # noqa: BLE001  # best-effort: query embedding for symbol lookup failed
+            log_warn(f"Query embedding for symbol lookup failed: {exc}")
             embedding = None
     extra = fetch_symbol_candidates(
         index.vector_store, query, cfg, query_embedding=embedding, qdrant_filters=qdrant_filters
@@ -410,7 +414,8 @@ async def aretrieve_with_symbol_lookup(
     if embed_model is not None:
         try:
             embedding = await embed_model.aget_agg_embedding_from_queries([query])
-        except Exception:  # noqa: BLE001  # best-effort: async query embedding for symbol lookup failed
+        except Exception as exc:  # noqa: BLE001  # best-effort: async query embedding for symbol lookup failed
+            log_warn(f"Async query embedding for symbol lookup failed: {exc}")
             embedding = None
     if embedding is None:
         # Let the retriever embed (and raise) as usual; the lookup then

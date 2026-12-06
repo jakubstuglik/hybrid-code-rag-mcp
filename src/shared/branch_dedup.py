@@ -11,6 +11,8 @@ parameter takes any configured overlay name, branch or tag.
 
 from typing import List, Optional
 
+from shared.log import log_warn
+
 
 
 # Passed to the MCP search tool's ``branch`` parameter. The value is an
@@ -263,7 +265,8 @@ def get_branch_tombstones(feature_branch: str, config) -> List[str]:
         with open(manifest_path, "r", encoding="utf-8") as f:
             data = json.load(f)
         return data.get("tombstones", [])
-    except Exception:  # noqa: BLE001  # best-effort: could not read branch tombstones from
+    except Exception as exc:  # noqa: BLE001  # best-effort: could not read branch tombstones
+        log_warn(f"Could not read branch tombstones from {manifest_path}: {exc}")
         return []
 
 

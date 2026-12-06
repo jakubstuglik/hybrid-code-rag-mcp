@@ -5,6 +5,7 @@ loopback-only daemon per data directory."""
 
 from __future__ import annotations
 
+import logging
 import hashlib
 import json
 import os
@@ -22,6 +23,8 @@ from dataclasses import dataclass
 from typing import Callable, Optional
 
 from hybrid_code_rag_mcp import paths
+
+_LOG = logging.getLogger(__name__)
 
 QDRANT_VERSION = "1.17.0"  # same pin as the Docker image in shared/docker_utils.py
 LISTEN_HOST = "127.0.0.1"
@@ -111,7 +114,8 @@ def healthy(host: str, port: int, timeout: float = 2.0) -> bool:
     try:
         with urllib.request.urlopen(f"http://{host}:{port}/healthz", timeout=timeout) as r:
             return r.status == 200
-    except Exception:  # noqa: BLE001  # best-effort: qdrant /healthz probe failed
+    except Exception:  # noqa: BLE001  # best-effort: Qdrant /healthz probe failed
+        _LOG.debug("Qdrant /healthz probe failed", exc_info=True)
         return False
 
 
@@ -131,6 +135,7 @@ def _pid_alive(pid: int) -> bool:
 
         return psutil.pid_exists(pid)
     except Exception:  # noqa: BLE001  # best-effort: pid_exists probe failed
+        _LOG.debug("pid_exists probe failed", exc_info=True)
         return False
 
 
@@ -142,7 +147,7 @@ def status(port: int) -> dict:
         try:
             info["pid"] = json.loads(pf.read_text(encoding="utf-8")).get("pid")
         except Exception:  # noqa: BLE001  # best-effort: could not read the pid from the pid file
-            pass
+            _LOG.debug("could not read the pid from the pid file", exc_info=True)
     return info
 
 
@@ -179,6 +184,7 @@ def _pid_record() -> dict:
         data = json.loads(pf.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except Exception:  # noqa: BLE001  # best-effort: could not read the Qdrant pid file
+        _LOG.debug("could not read the Qdrant pid file", exc_info=True)
         return {}
 
 
@@ -188,6 +194,7 @@ def _is_qdrant_pid(pid: int) -> bool:
 
         return "qdrant" in psutil.Process(pid).name().lower()
     except Exception:  # noqa: BLE001  # best-effort: could not inspect the process name
+        _LOG.debug("could not inspect the process name", exc_info=True)
         return False
 
 
@@ -217,6 +224,7 @@ def _docker_published_http_port() -> Optional[int]:
     try:
         from hybrid_code_rag_mcp import docker_svc
     except Exception:  # noqa: BLE001  # best-effort: docker_svc is not importable
+        _LOG.debug("docker_svc is not importable", exc_info=True)
         return None
     if docker_svc.state(docker_svc.QDRANT_CONTAINER) != "running":
         return None
@@ -340,7 +348,8 @@ def stop() -> bool:
         return False
     try:
         pid = int(json.loads(pf.read_text(encoding="utf-8")).get("pid"))
-    except Exception:  # noqa: BLE001  # best-effort: qdrant pid file is unreadable; removing it
+    except Exception:  # noqa: BLE001  # best-effort: Qdrant pid file is unreadable; removing it
+        _LOG.debug("Qdrant pid file is unreadable; removing it", exc_info=True)
         pf.unlink(missing_ok=True)
         return False
     stopped = False
@@ -353,6 +362,6 @@ def stop() -> bool:
             p.wait(15)
             stopped = True
     except Exception:  # noqa: BLE001  # already gone
-        pass
+        _LOG.debug("Qdrant process already gone or not inspectable", exc_info=True)
     pf.unlink(missing_ok=True)
     return stopped

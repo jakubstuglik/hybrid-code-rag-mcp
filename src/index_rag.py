@@ -2,6 +2,7 @@
 Main entry point for RAG indexer.
 """
 
+import logging
 import os
 import sys
 import gc
@@ -91,6 +92,8 @@ from shared.sql_dialect import (  # noqa: E402  # needs sys.path and env var set
     sql_dialect_changed,
     sql_dialect_for_file,
 )
+
+_LOG = logging.getLogger(__name__)
 
 # Sentinel for build_branch_resolver() default arg (distinguish "not passed" from None)
 _SENTINEL: Any = object()
@@ -431,6 +434,7 @@ def get_current_file_states():
             state.update(sql_dialect_for_file(source_dir, f.name))
             return path_key, state
         except Exception:  # noqa: BLE001  # a file that cannot be read or hashed is skipped
+            _LOG.debug("could not hash or stat a file; skipping it", exc_info=True)
             return None
 
     for source_dir in resolve_source_entries(config):
@@ -1662,8 +1666,8 @@ def _stamp_overlay_manifest(
         from shared.index_state import utc_iso_now
 
         branch_manifest["indexed_at"] = utc_iso_now()
-    except Exception:  # noqa: BLE001  # the timestamp is optional metadata
-        pass
+    except Exception as exc:  # noqa: BLE001  # the timestamp is optional metadata
+        log_warn(f"Could not stamp indexed_at on the overlay manifest: {exc}")
 
 
 def _overlay_unchanged_since_last_run(label: str, signature: str) -> bool:
@@ -2123,7 +2127,8 @@ def _main_branch_labels() -> set[str]:
         from config_loader import get_repo_groups
 
         return {g["main_branch"] for g in get_repo_groups(config) if g.get("main_branch")}
-    except Exception:  # noqa: BLE001  # no git repos configured or bad config
+    except Exception as exc:  # noqa: BLE001  # no git repos configured or bad config
+        log_warn(f"Could not resolve main branch labels: {exc}")
         return set()
 
 
@@ -2150,7 +2155,8 @@ def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
         try:
             with open(manifest_file, "r", encoding="utf-8") as f:
                 branch_data = json.load(f)
-        except Exception:  # noqa: BLE001  # a corrupt branch manifest is skipped
+        except Exception as err:  # noqa: BLE001  # a corrupt branch manifest is skipped
+            log_warn(f"Skipping unreadable branch manifest {manifest_file}: {err}")
             continue
 
         branch_name = branch_data.get("branch", "")
@@ -3427,6 +3433,7 @@ def _perform_refresh_qdrant_impl(
                 else:
                     is_no_content = True
             except Exception:  # noqa: BLE001  # an unreadable file is classified as having no content
+                _LOG.debug("could not stat a file while classifying skipped files", exc_info=True)
                 is_no_content = True
         else:
             ids = [_make_id(file_key, i) for i in range(len(nodes))]
@@ -3896,7 +3903,8 @@ def _print_refresh_summary(
         collection_info = client.get_collection(collection_name=config.COLLECTION_NAME)
         final_points = collection_info.points_count
         collection_status = str(collection_info.status)
-    except Exception:  # noqa: BLE001  # summary stats are cosmetic; falls back to placeholders
+    except Exception as exc:  # noqa: BLE001  # summary stats are cosmetic; falls back to placeholders
+        log_warn(f"Could not read final collection stats: {exc}")
         final_points = "?"
         collection_status = "unknown"
 
@@ -4321,7 +4329,7 @@ def run_calculate_histogram():
                                 )
                                 branch_histogram.increment_files()
                         except Exception:  # noqa: BLE001  # histogram statistics are best-effort
-                            pass
+                            _LOG.debug("could not load nodes for the chunk histogram", exc_info=True)
 
                     if branch_histogram.total_chunks > 0:
                         bh_path = branch_histogram.save(
@@ -4486,7 +4494,7 @@ if args.collect_perf_stats:
                 if _gpus:
                     _monitor_gpu = _pick_best_gpu(_gpus)["index"]
             except Exception:  # noqa: BLE001  # best-effort: GPU auto-detection failed; keeping the configured GPU
-                pass
+                _LOG.debug("GPU auto-detection failed; keeping the configured GPU", exc_info=True)
         else:
             try:
                 _monitor_gpu = int(_tei_gpu)
@@ -4502,7 +4510,7 @@ if args.collect_perf_stats:
                 if _gpus:
                     _monitor_gpu = _pick_best_gpu(_gpus)["index"]
             except Exception:  # noqa: BLE001  # best-effort: GPU auto-detection failed; keeping the configured GPU
-                pass
+                _LOG.debug("GPU auto-detection failed; keeping the configured GPU", exc_info=True)
         elif _dev.startswith("cuda:"):
             try:
                 _monitor_gpu = int(_dev.split(":")[1])

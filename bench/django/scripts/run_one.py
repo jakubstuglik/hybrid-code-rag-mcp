@@ -545,7 +545,8 @@ def launch(cmd: list[str], env: dict[str, str], timeout_s: int, log_path: Path, 
         kill_tree(proc.pid)
         try:
             stdout, stderr = proc.communicate(timeout=15)
-        except Exception:  # noqa: BLE001  # best-effort output collection after a timeout kill
+        except Exception as exc:  # noqa: BLE001  # best-effort output collection after a timeout kill
+            print(f"warning: could not collect output after killing the process: {exc}", file=sys.stderr)
             stdout, stderr = "", ""
         rc = proc.returncode
     wall = time.perf_counter() - t0

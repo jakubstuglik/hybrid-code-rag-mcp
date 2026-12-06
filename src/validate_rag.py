@@ -61,6 +61,7 @@ from shared.validation.runner import (  # noqa: E402  # sys.path is set up above
     parse_overrides,
 )
 from shared.validation.models import TestCase, TestResult  # noqa: E402  # sys.path is set up above
+from shared.log import log_warn  # noqa: E402  # sys.path is set up above
 
 
 def _configured_validation_tests_file(config_name: str):
@@ -73,7 +74,8 @@ def _configured_validation_tests_file(config_name: str):
         import config_loader
 
         cfg = config_loader.get_config(config_name=config_name)
-    except Exception:  # noqa: BLE001  # best-effort: could not load config for the validation tests file
+    except Exception as exc:  # noqa: BLE001  # best-effort: could not load config for the validation tests file
+        log_warn(f"Could not load config {config_name!r} for the validation tests file: {exc}")
         return None
     raw = getattr(cfg, "VALIDATION_TESTS_FILE", None)
     if raw is None:

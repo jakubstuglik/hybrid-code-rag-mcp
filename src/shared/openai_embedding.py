@@ -16,6 +16,7 @@ with a smaller ``max_tokens`` only gets batches whose texts are short enough
 the first (primary) endpoint.
 """
 
+import logging
 import json
 import threading
 import time
@@ -33,6 +34,8 @@ from shared.embedding import (
     _is_transient_tei_error,
 )
 from shared.log import log_warn
+
+_LOG = logging.getLogger(__name__)
 
 
 class OpenAICompatEmbedding(TEIEmbedding):
@@ -165,6 +168,7 @@ class OpenAICompatEmbedding(TEIEmbedding):
                     data = json.loads(resp.read().decode("utf-8"))
                 name = pick(data) if isinstance(data, dict) else None
             except Exception:  # noqa: BLE001  # informational only
+                _LOG.debug("served-model lookup failed", exc_info=True)
                 continue
             if name:
                 return str(name)

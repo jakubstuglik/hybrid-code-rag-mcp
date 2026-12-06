@@ -19,6 +19,7 @@ Chunking strategy:
 
 from __future__ import annotations
 
+import logging
 import re
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -36,6 +37,8 @@ from shared.readers._base import (
 )
 from shared.rerank_profile import RerankProfile, compile_all
 from shared.symbol_policy import SymbolMatcher, apply_symbol_policy, get_symbol_policy
+
+_LOG = logging.getLogger(__name__)
 
 _CPP_PARSER = get_parser("cpp")
 _C_PARSER = get_parser("c")
@@ -1229,6 +1232,7 @@ class _ChunkCollector:
         try:
             tree = self.parser.parse(buf)
         except Exception:  # noqa: BLE001  # a bad file must not abort indexing of the others
+            _LOG.debug("tree-sitter re-parse of a segment failed", exc_info=True)
             return False
         sub = _ChunkCollector(
             self.file_name, self.file_path, self.unit_name,

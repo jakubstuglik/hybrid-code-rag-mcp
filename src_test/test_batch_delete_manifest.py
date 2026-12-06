@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from shared.log import log_warn
+
 
 def apply_delete_chunks(
     delete_keys: list[str],
@@ -22,7 +24,8 @@ def apply_delete_chunks(
         chunk = delete_keys[offset : offset + chunk_size]
         try:
             delete_chunk(chunk)
-        except Exception:  # noqa: BLE001  # test double mirrors production per-chunk isolation
+        except Exception as exc:  # noqa: BLE001  # test double mirrors production per-chunk isolation
+            log_warn(f"Delete chunk failed: {exc}")
             failed.extend(chunk)
             continue
         for key in chunk:

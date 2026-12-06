@@ -1,3 +1,4 @@
+import logging
 import asyncio
 import gc
 import json
@@ -19,6 +20,8 @@ except ImportError:  # only the PyTorch backend needs it (not TEI/ONNX/OpenAI)
     HuggingFaceEmbedding = None  # type: ignore[assignment,misc]
 
 from shared.log import log, log_warn
+
+_LOG = logging.getLogger(__name__)
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -206,6 +209,7 @@ class TEIEmbedding(BaseEmbedding):
             with urllib.request.urlopen(f"{self._tei_url}/info", timeout=5) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
         except Exception:  # noqa: BLE001  # informational only
+            _LOG.debug("TEI /info probe failed", exc_info=True)
             return None
         model = data.get("model_id") if isinstance(data, dict) else None
         return str(model) if model else None
@@ -428,7 +432,7 @@ def get_collection_provenance(client: Any, collection_name: str) -> Optional[str
             payload = points[0].payload or {}
             return payload.get("embed_backend")
     except Exception:  # noqa: BLE001  # best-effort: could not read the stored provenance point
-        pass
+        _LOG.debug("could not read the stored provenance point", exc_info=True)
 
     return None
 
@@ -458,7 +462,8 @@ def set_collection_provenance(
         info = client.get_collection(collection_name=collection_name)
         vectors_config = info.config.params.vectors
         is_hybrid = isinstance(vectors_config, dict) and len(vectors_config) > 0
-    except Exception:  # noqa: BLE001  # unknown layout is treated as not hybrid
+    except Exception as exc:  # noqa: BLE001  # unknown layout is treated as not hybrid
+        log_warn(f"Could not inspect collection vectors config ({collection_name}): {exc}")
         is_hybrid = False
 
     if is_hybrid:
@@ -708,7 +713,7 @@ def _check_cuda_device_name(gpu_index: int = 0) -> Optional[str]:
         if torch.cuda.is_available() and gpu_index < torch.cuda.device_count():
             return torch.cuda.get_device_name(gpu_index)
     except Exception:  # noqa: BLE001  # best-effort: CUDA device name probe failed
-        pass
+        _LOG.debug("CUDA device name probe failed", exc_info=True)
     return None
 
 
@@ -747,7 +752,7 @@ def _resolve_pytorch_device(device_setting: str) -> str:
                 )
                 return f"cuda:{best['index']}"
         except Exception:  # noqa: BLE001  # best-effort: GPU auto-detection failed
-            pass
+            _LOG.debug("GPU auto-detection failed", exc_info=True)
         # nvidia-smi unavailable or failed — try torch directly
         try:
             import torch
@@ -775,7 +780,8 @@ def _check_openvino_devices() -> List[str]:
         import openvino as ov
 
         return list(ov.Core().available_devices)
-    except Exception:  # noqa: BLE001  # best-effort: openVINO device probe failed
+    except Exception:  # noqa: BLE001  # best-effort: OpenVINO device probe failed
+        _LOG.debug("OpenVINO device probe failed", exc_info=True)
         return []
 
 
@@ -834,7 +840,7 @@ def validate_device_config(cfg: Any) -> DeviceCheckResult:
                 ]
                 return ", ".join(f"GPU {i}: {n}" for i, n in enumerate(names))
         except Exception:  # noqa: BLE001  # best-effort: CUDA device listing failed
-            pass
+            _LOG.debug("CUDA device listing failed", exc_info=True)
         return "unknown"
 
     if use_tei:
@@ -1382,7 +1388,7 @@ def cuda_vram_check(threshold: float = 0.75) -> bool:
             torch.cuda.empty_cache()
             return True
     except Exception:  # noqa: BLE001  # best-effort: CUDA capability probe failed
-        pass
+        _LOG.debug("CUDA capability probe failed", exc_info=True)
     return False
 
 

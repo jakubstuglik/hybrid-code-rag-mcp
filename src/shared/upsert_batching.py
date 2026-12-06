@@ -12,8 +12,11 @@ retried.
 
 from __future__ import annotations
 
+import logging
 import json
 from typing import Any, Callable, Iterable, Optional
+
+_LOG = logging.getLogger(__name__)
 
 # Half of Qdrant's default 32 MB request limit leaves room for estimate error.
 DEFAULT_MAX_UPSERT_BYTES = 16 * 1024 * 1024
@@ -41,10 +44,11 @@ def point_size(point: Any) -> int:
         try:
             return len(dump())
         except Exception:  # noqa: BLE001  # best-effort: custom size estimate failed
-            pass
+            _LOG.debug("custom size estimate failed", exc_info=True)
     try:
         return len(json.dumps(point, default=str))
     except Exception:  # noqa: BLE001  # best-effort: JSON size estimate failed; using str() length
+        _LOG.debug("JSON size estimate failed; using str() length", exc_info=True)
         return len(str(point))
 
 

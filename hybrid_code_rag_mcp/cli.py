@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 import time
@@ -18,6 +19,8 @@ from hybrid_code_rag_mcp import __version__, clients, configgen, detect, engine,
 from hybrid_code_rag_mcp.settings import (
     Repo, Settings, list_repos, load_repo, load_settings, save_repo, save_settings,
 )
+
+_LOG = logging.getLogger(__name__)
 
 app = typer.Typer(add_completion=False, no_args_is_help=False, rich_markup_mode="rich",
                   help="Local hybrid code search for AI agents (MCP server). Start with: setup")
@@ -262,6 +265,7 @@ def _onnx_cuda_available() -> bool:
 
         return "CUDAExecutionProvider" in ort.get_available_providers()
     except Exception:  # noqa: BLE001  # best-effort: onnxruntime CUDA provider probe failed
+        _LOG.debug("onnxruntime CUDA provider probe failed", exc_info=True)
         return False
 
 
@@ -430,5 +434,5 @@ def main(argv: Optional[List[str]] = None) -> None:
             try:
                 stream.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
             except Exception:  # noqa: BLE001  # best-effort: could not switch the stream to UTF-8
-                pass
+                _LOG.debug("could not switch the stream to UTF-8", exc_info=True)
     app(args=argv, prog_name="hybrid-code-rag-mcp")
