@@ -98,7 +98,7 @@ def load_all_sources(cfg: Any = None) -> Tuple[List[TextNode], Dict[str, dict]]:
                     "mtime": int(f.stat().st_mtime),
                     "hash": compute_file_hash(f),
                 }
-            except Exception:
+            except Exception:  # noqa: BLE001  # best-effort: could not stat a source file; skipping it
                 pass
 
         log(f"      Created {len(dir_nodes)} nodes")

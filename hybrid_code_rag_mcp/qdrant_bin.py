@@ -111,7 +111,7 @@ def healthy(host: str, port: int, timeout: float = 2.0) -> bool:
     try:
         with urllib.request.urlopen(f"http://{host}:{port}/healthz", timeout=timeout) as r:
             return r.status == 200
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001  # best-effort: qdrant /healthz probe failed
         return False
 
 
@@ -130,7 +130,7 @@ def _pid_alive(pid: int) -> bool:
         import psutil
 
         return psutil.pid_exists(pid)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001  # best-effort: pid_exists probe failed
         return False
 
 
@@ -141,7 +141,7 @@ def status(port: int) -> dict:
     if pf.exists():
         try:
             info["pid"] = json.loads(pf.read_text(encoding="utf-8")).get("pid")
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001  # best-effort: could not read the pid from the pid file
             pass
     return info
 
@@ -178,7 +178,7 @@ def _pid_record() -> dict:
     try:
         data = json.loads(pf.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001  # best-effort: could not read the Qdrant pid file
         return {}
 
 
@@ -187,7 +187,7 @@ def _is_qdrant_pid(pid: int) -> bool:
         import psutil
 
         return "qdrant" in psutil.Process(pid).name().lower()
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001  # best-effort: could not inspect the process name
         return False
 
 
@@ -216,7 +216,7 @@ def _docker_published_http_port() -> Optional[int]:
     """HTTP host port of the managed Qdrant container, if it is running."""
     try:
         from hybrid_code_rag_mcp import docker_svc
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001  # best-effort: docker_svc is not importable
         return None
     if docker_svc.state(docker_svc.QDRANT_CONTAINER) != "running":
         return None
@@ -340,7 +340,7 @@ def stop() -> bool:
         return False
     try:
         pid = int(json.loads(pf.read_text(encoding="utf-8")).get("pid"))
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001  # best-effort: qdrant pid file is unreadable; removing it
         pf.unlink(missing_ok=True)
         return False
     stopped = False
@@ -352,7 +352,7 @@ def stop() -> bool:
             p.terminate()
             p.wait(15)
             stopped = True
-    except Exception:  # noqa: BLE001 - already gone
+    except Exception:  # noqa: BLE001  # already gone
         pass
     pf.unlink(missing_ok=True)
     return stopped

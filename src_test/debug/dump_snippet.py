@@ -30,7 +30,7 @@ def read_with_encoding(file_path: Path) -> tuple[str, str]:
     for encoding in encodings:
         try:
             return file_path.read_text(encoding=encoding), encoding
-        except Exception:
+        except (OSError, UnicodeDecodeError):
             continue
     return file_path.read_text(encoding="utf-8", errors="replace"), "utf-8+replace"
 

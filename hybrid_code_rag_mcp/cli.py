@@ -261,7 +261,7 @@ def _onnx_cuda_available() -> bool:
         import onnxruntime as ort
 
         return "CUDAExecutionProvider" in ort.get_available_providers()
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001  # best-effort: onnxruntime CUDA provider probe failed
         return False
 
 
@@ -429,6 +429,6 @@ def main(argv: Optional[List[str]] = None) -> None:
         for stream in (sys.stdout, sys.stderr):
             try:
                 stream.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001  # best-effort: could not switch the stream to UTF-8
                 pass
     app(args=argv, prog_name="hybrid-code-rag-mcp")

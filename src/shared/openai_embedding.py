@@ -164,7 +164,7 @@ class OpenAICompatEmbedding(TEIEmbedding):
                 with urllib.request.urlopen(req, timeout=5) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                 name = pick(data) if isinstance(data, dict) else None
-            except Exception:  # noqa: BLE001 - informational only
+            except Exception:  # noqa: BLE001  # informational only
                 continue
             if name:
                 return str(name)

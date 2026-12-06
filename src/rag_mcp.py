@@ -244,7 +244,7 @@ def main():
     def _safe_int(value):
         try:
             return int(value)
-        except Exception:
+        except Exception:  # noqa: BLE001  # any bad value means "not set"
             return None
 
     def _load_snippet_from_file(meta, max_chars: int = 4000) -> str:
@@ -265,7 +265,7 @@ def main():
 
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
-        except Exception:
+        except Exception:  # noqa: BLE001  # best-effort: could not read a snippet file
             return ""
 
         start_line = (
@@ -417,7 +417,7 @@ def main():
         log(f"[MCP] {state_tool_name} enter")
         try:
             report = await asyncio.to_thread(_index_state_report)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  # MCP tool boundary: the error becomes the tool answer
             report = f"# Index state error\n\n{exc}\n"
         log(f"[MCP] {state_tool_name} {time.perf_counter() - t0:.3f}s")
         return report

@@ -22,7 +22,7 @@ def apply_delete_chunks(
         chunk = delete_keys[offset : offset + chunk_size]
         try:
             delete_chunk(chunk)
-        except Exception:
+        except Exception:  # noqa: BLE001  # test double mirrors production per-chunk isolation
             failed.extend(chunk)
             continue
         for key in chunk:

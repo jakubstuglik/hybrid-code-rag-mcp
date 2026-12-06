@@ -440,13 +440,13 @@ def test_slow_tombstone_reader_does_not_replace_newer_cache(client):
     def slow():
         try:
             box["slow"] = cache.tombstones("feat")
-        except Exception as exc:  # noqa: BLE001 - fail the test from the main thread
+        except Exception as exc:  # noqa: BLE001  # fail the test from the main thread
             box["slow_error"] = exc
 
     def fast():
         try:
             box["fast"] = cache.tombstones("feat")
-        except Exception as exc:  # noqa: BLE001 - fail the test from the main thread
+        except Exception as exc:  # noqa: BLE001  # fail the test from the main thread
             box["fast_error"] = exc
 
     slow_thread = threading.Thread(target=slow, daemon=True)
@@ -500,7 +500,7 @@ def test_concurrent_tombstone_lookup_is_single_flight(client):
     def work(index):
         try:
             results[index] = cache.tombstones("feat")
-        except Exception as exc:  # noqa: BLE001 - reported from the main thread
+        except Exception as exc:  # noqa: BLE001  # reported from the main thread
             errors.append(exc)
 
     threads = [threading.Thread(target=work, args=(i,), daemon=True) for i in range(8)]

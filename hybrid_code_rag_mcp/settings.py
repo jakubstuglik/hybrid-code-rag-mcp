@@ -129,6 +129,6 @@ def list_repos() -> List[Repo]:
     for f in sorted(d.glob("*/repo.toml")):
         try:
             out.append(_from_dict(Repo, _read(f)))
-        except Exception:  # noqa: BLE001 - a broken file should not hide the others
+        except Exception:  # noqa: BLE001  # a broken file should not hide the others
             continue
     return out

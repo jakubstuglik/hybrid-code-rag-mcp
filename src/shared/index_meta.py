@@ -147,7 +147,7 @@ def collection_vector_params(client: Any, collection_name: str) -> Optional[dict
     try:
         info = client.get_collection(collection_name=collection_name)
         params = info.config.params
-    except Exception:
+    except Exception:  # noqa: BLE001  # best-effort: could not read collection vector params
         return None
     vectors = getattr(params, "vectors", None)
     sparse = getattr(params, "sparse_vectors", None) or {}
@@ -182,13 +182,13 @@ def collection_has_points(client: Any, collection_name: str) -> bool:
     """
     try:
         info = client.get_collection(collection_name=collection_name)
-    except Exception:
+    except Exception:  # noqa: BLE001  # best-effort: could not read the collection to check for points
         return False
     count = getattr(info, "points_count", None)
     if count is None:
         try:
             count = client.count(collection_name=collection_name, exact=True).count
-        except Exception:
+        except Exception:  # noqa: BLE001  # best-effort: could not count points in the collection
             return False
     try:
         return int(count or 0) > 0
@@ -212,7 +212,7 @@ def read_collection_metadata(client: Any, collection_name: str) -> Optional[dict
     """
     try:
         info = client.get_collection(collection_name=collection_name)
-    except Exception:
+    except Exception:  # noqa: BLE001  # best-effort: could not read collection metadata
         return None
     meta = getattr(getattr(info, "config", None), "metadata", None)
     return dict(meta) if isinstance(meta, dict) else {}
@@ -226,7 +226,7 @@ def write_collection_metadata(client: Any, collection_name: str, patch: dict) ->
     """
     try:
         client.update_collection(collection_name=collection_name, metadata=patch)
-    except Exception as exc:  # noqa: BLE001 - old server/client: use the fallback
+    except Exception as exc:  # noqa: BLE001  # old server/client: use the fallback
         log(f"[INDEX STATE] collection metadata not available ({type(exc).__name__}: {exc})")
         return False
     stored = read_collection_metadata(client, collection_name) or {}
@@ -304,7 +304,7 @@ def _missing_reserved_points(client: Any, collection_name: str, ids: List[str]) 
         points = client.retrieve(
             collection_name=collection_name, ids=list(ids), with_payload=False, with_vectors=False
         )
-    except Exception:  # noqa: BLE001 - cannot tell: rewrite the parts
+    except Exception:  # noqa: BLE001  # cannot tell: rewrite the parts
         return True
     return {str(p.id) for p in points or []} != {str(i) for i in ids}
 
@@ -337,7 +337,7 @@ def read_index_state(client: Any, collection_name: str) -> Tuple[Optional[dict],
         return doc, SOURCE_METADATA
     try:
         payloads = read_reserved_points(client, collection_name, [STATE_POINT_ID])
-    except Exception:
+    except Exception:  # noqa: BLE001  # best-effort: could not read the index state point
         return None, None
     doc = payloads.get(STATE_POINT_ID, {}).get(INDEX_STATE_KEY)
     if isinstance(doc, dict):
@@ -465,7 +465,7 @@ def publish_index_state(
         )
         delete_reserved_points(client, collection_name, orphans)
         stats.tombstone_points_deleted += len(orphans)
-    except Exception as exc:  # noqa: BLE001 - the document is already switched
+    except Exception as exc:  # noqa: BLE001  # the document is already switched
         log_warn(f"[INDEX STATE] unreferenced tombstone points not cleaned up: {exc}")
     stats.seconds = time.perf_counter() - t0
     return stats
@@ -560,7 +560,7 @@ class IndexStateCache:
         """Replace ``_state``. Caller holds ``_lock``."""
         try:
             self._state = read_index_state(self._client_fn(), self._collection)
-        except Exception as exc:  # noqa: BLE001 - keep serving the last state
+        except Exception as exc:  # noqa: BLE001  # keep serving the last state
             log_warn(f"[INDEX STATE] could not read state from Qdrant: {exc}")
             if self._loaded_at is None:
                 self._state = (None, None)
@@ -576,7 +576,7 @@ class IndexStateCache:
             epoch = self._epoch
         try:
             loaded = read_index_state(self._client_fn(), self._collection)
-        except Exception as exc:  # noqa: BLE001 - keep serving the last state
+        except Exception as exc:  # noqa: BLE001  # keep serving the last state
             log_warn(f"[INDEX STATE] could not read state from Qdrant: {exc}")
             with self._lock:
                 if self._loaded_at is None:
@@ -775,7 +775,7 @@ def serving_tombstones(cache: "IndexStateCache", label: str,
     """
     try:
         keys = cache.tombstones(label)
-    except Exception as exc:  # noqa: BLE001 - fall back to the manifest
+    except Exception as exc:  # noqa: BLE001  # fall back to the manifest
         log_warn(f"[INDEX STATE] tombstones of {label!r} not readable from Qdrant: {exc}")
         keys = None
     if keys is None:
@@ -823,7 +823,7 @@ def served_model_name(embed_model: Any) -> Optional[str]:
         return None
     try:
         return fn()
-    except Exception:  # noqa: BLE001 - informational only
+    except Exception:  # noqa: BLE001  # informational only
         return None
 
 
@@ -929,7 +929,7 @@ def read_provenance(client: Any, collection_name: str) -> Tuple[Optional[dict], 
         payload = read_reserved_points(client, collection_name, [PROVENANCE_POINT_ID]).get(
             PROVENANCE_POINT_ID
         )
-    except Exception:
+    except Exception:  # noqa: BLE001  # best-effort: could not read the provenance point
         payload = None
     prov = None
     legacy = None
@@ -1067,7 +1067,7 @@ def verify_provenance(
     texts_ok = fp.get("texts_digest") == fingerprint_texts_digest()
     try:
         vectors = live_vectors if live_vectors is not None else fingerprint_vectors(embed_model)
-    except Exception as exc:  # noqa: BLE001 - reported as a clear startup error
+    except Exception as exc:  # noqa: BLE001  # reported as a clear startup error
         check.errors.append(f"embedding endpoint failed for the fingerprint texts: {exc}")
         return check
     dim = len(vectors[0]) if vectors else None

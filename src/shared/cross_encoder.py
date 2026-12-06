@@ -193,7 +193,7 @@ def _chunk_text(node: Any) -> str:
         return ""
     try:
         value = get_content()
-    except Exception:  # noqa: BLE001 — a chunk that cannot be read is empty text
+    except Exception:  # noqa: BLE001  # a chunk that cannot be read is empty text
         return ""
     return value if isinstance(value, str) else ""
 
@@ -212,7 +212,7 @@ def _load_cross_encoder(model_name: str, device: str) -> Tuple[Any, str]:
     if device == "cuda":
         try:
             model = _construct_cross_encoder(model_name, "cuda")
-        except Exception as exc:  # noqa: BLE001 — any provider failure falls back to CPU
+        except Exception as exc:  # noqa: BLE001  # any provider failure falls back to CPU
             log_warn(
                 f"CUDAExecutionProvider unavailable for cross-encoder ({exc}); "
                 "falling back to CPU"

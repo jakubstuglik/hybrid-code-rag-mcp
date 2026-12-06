@@ -34,7 +34,7 @@ def _wait(url: str, wait_s: float) -> bool:
             with urllib.request.urlopen(url, timeout=3) as r:
                 if r.status == 200:
                     return True
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001  # best-effort: qdrant health probe failed
             pass
         time.sleep(2)
     return False

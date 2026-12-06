@@ -113,7 +113,7 @@ def load_namespace(path: str | Path) -> dict[str, Any]:
         ) from None
     except RepoConfigError:
         raise
-    except Exception as exc:  # noqa: BLE001 — surface any import-time failure
+    except Exception as exc:  # noqa: BLE001  # surface any import-time failure
         raise RepoConfigError(
             f"error: failed to load repo config {config_path}: {exc}"
         ) from None

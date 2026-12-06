@@ -233,7 +233,7 @@ class PythonFileReader(StructuredReaderBase):
     def load_data(self, file: Path, extra_info: Optional[dict] = None) -> List[Document]:
         try:
             content, content_bytes = read_file_with_encoding_and_bytes(file)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # a bad file must not abort indexing of the others
             log_warn(f"Failed to read {file}: {e}")
             return []
         if not content.strip():
@@ -249,7 +249,7 @@ class PythonFileReader(StructuredReaderBase):
 
         try:
             tree = _parser.parse(content_bytes)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # a bad file must not abort indexing of the others
             log_warn(f"Tree-sitter Python parse failed for {file}: {e}")
             return [self.fallback_document(content, file_path_str, file_datetime, base_meta, parse_error=str(e))]
         root = tree.root_node

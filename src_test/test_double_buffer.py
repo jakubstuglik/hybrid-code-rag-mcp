@@ -115,7 +115,7 @@ def do_background_upsert(
                 batch = all_points[start_idx:end_idx]
                 client.upsert(collection_name=collection_name, points=batch)
             total_upserted = len(all_points)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # test double mirrors the production bulk-upsert boundary
             log_error_fn(
                 f"[upsert-worker] Bulk upsert failed at batch "
                 f"{batch_idx + 1}/{total_batches}: {e}"

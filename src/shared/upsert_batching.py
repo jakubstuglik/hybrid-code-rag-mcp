@@ -40,11 +40,11 @@ def point_size(point: Any) -> int:
     if callable(dump):
         try:
             return len(dump())
-        except Exception:  # pragma: no cover - fall through to json
+        except Exception:  # noqa: BLE001  # best-effort: custom size estimate failed
             pass
     try:
         return len(json.dumps(point, default=str))
-    except Exception:
+    except Exception:  # noqa: BLE001  # best-effort: JSON size estimate failed; using str() length
         return len(str(point))
 
 

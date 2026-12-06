@@ -90,7 +90,7 @@ def _detect_gpu_luid(gpu_index: Optional[int] = None) -> Optional[str]:
                 return luids[gpu_index]
             elif luids:
                 return luids[0]
-    except Exception:
+    except Exception:  # noqa: BLE001  # best-effort: GPU LUID detection failed
         pass
     return None
 
@@ -121,7 +121,7 @@ def _read_shared_vram_mb(instance: str) -> Optional[float]:
         )
         if result.returncode == 0 and result.stdout.strip():
             return float(result.stdout.strip()) / (1024 * 1024)  # bytes → MiB
-    except Exception:
+    except Exception:  # noqa: BLE001  # best-effort: GPU memory sample (performance counters) failed
         pass
     return None
 
@@ -166,7 +166,7 @@ def _read_nvidia_smi(gpu_index: Optional[int] = None) -> Optional[dict]:
                 }
     except FileNotFoundError:
         pass
-    except Exception:
+    except Exception:  # noqa: BLE001  # best-effort: nvidia-smi sample failed
         pass
     return None
 
@@ -284,7 +284,7 @@ def _collector_loop(csv_path: Path, interval: float) -> None:
             with open(str(csv_path), "a", newline="") as f:
                 writer = csv.writer(f)
                 writer.writerow(row)
-        except Exception:
+        except Exception:  # noqa: BLE001  # best-effort: could not append a GPU stats row
             pass  # Don't crash the indexer over stats
 
         sample_count += 1

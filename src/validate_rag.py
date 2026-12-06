@@ -73,7 +73,7 @@ def _configured_validation_tests_file(config_name: str):
         import config_loader
 
         cfg = config_loader.get_config(config_name=config_name)
-    except Exception:
+    except Exception:  # noqa: BLE001  # best-effort: could not load config for the validation tests file
         return None
     raw = getattr(cfg, "VALIDATION_TESTS_FILE", None)
     if raw is None:

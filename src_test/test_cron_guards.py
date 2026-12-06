@@ -185,7 +185,7 @@ def test_overlapping_guards_start_one_indexer(guard, monkeypatch):
         lock_ready.wait()
         try:
             rg.main()
-        except BaseException as exc:  # noqa: BLE001 - reported below
+        except BaseException as exc:  # noqa: BLE001  # reported below
             errors.append(exc)
 
     threads = [threading.Thread(target=_guard) for _ in range(2)]

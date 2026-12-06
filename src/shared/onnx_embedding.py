@@ -58,7 +58,7 @@ def _preload_cuda_dlls() -> None:
         preload = getattr(ort, "preload_dlls", None)
         if callable(preload):
             preload()
-    except Exception:  # noqa: BLE001 - best effort; provider check below decides
+    except Exception:  # noqa: BLE001  # best effort; provider check below decides
         pass
 
 
@@ -70,7 +70,7 @@ def _active_providers(model: Any) -> List[str]:
     if callable(get):
         try:
             return list(get())
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001  # best-effort: could not list active ONNX providers
             return []
     return []
 

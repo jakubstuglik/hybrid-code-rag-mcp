@@ -135,13 +135,13 @@ def test_local_tokenizer_users_do_not_overlap():
     def _trunc():
         try:
             emb.check_truncation(model, ["a", "bb"])
-        except Exception as exc:  # noqa: BLE001 - fail the assertion below
+        except Exception as exc:  # noqa: BLE001  # fail the assertion below
             errors.append(exc)
 
     def _embed():
         try:
             emb.embed_dense_batch(model, ["a", "bb"], batch_size=8, max_tokens=100)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001  # fail the assertion below
             errors.append(exc)
 
     threads = [threading.Thread(target=_trunc) for _ in range(4)]

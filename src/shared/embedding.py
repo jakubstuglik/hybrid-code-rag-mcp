@@ -205,7 +205,7 @@ class TEIEmbedding(BaseEmbedding):
         try:
             with urllib.request.urlopen(f"{self._tei_url}/info", timeout=5) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-        except Exception:  # noqa: BLE001 - informational only
+        except Exception:  # noqa: BLE001  # informational only
             return None
         model = data.get("model_id") if isinstance(data, dict) else None
         return str(model) if model else None
@@ -427,7 +427,7 @@ def get_collection_provenance(client: Any, collection_name: str) -> Optional[str
         if points:
             payload = points[0].payload or {}
             return payload.get("embed_backend")
-    except Exception:
+    except Exception:  # noqa: BLE001  # best-effort: could not read the stored provenance point
         pass
 
     return None
@@ -458,7 +458,7 @@ def set_collection_provenance(
         info = client.get_collection(collection_name=collection_name)
         vectors_config = info.config.params.vectors
         is_hybrid = isinstance(vectors_config, dict) and len(vectors_config) > 0
-    except Exception:
+    except Exception:  # noqa: BLE001  # unknown layout is treated as not hybrid
         is_hybrid = False
 
     if is_hybrid:
@@ -707,7 +707,7 @@ def _check_cuda_device_name(gpu_index: int = 0) -> Optional[str]:
 
         if torch.cuda.is_available() and gpu_index < torch.cuda.device_count():
             return torch.cuda.get_device_name(gpu_index)
-    except (ImportError, Exception):
+    except Exception:  # noqa: BLE001  # best-effort: CUDA device name probe failed
         pass
     return None
 
@@ -746,7 +746,7 @@ def _resolve_pytorch_device(device_setting: str) -> str:
                     f"({best['name']}, {best['free_mb']} MiB free)"
                 )
                 return f"cuda:{best['index']}"
-        except Exception:
+        except Exception:  # noqa: BLE001  # best-effort: GPU auto-detection failed
             pass
         # nvidia-smi unavailable or failed — try torch directly
         try:
@@ -775,7 +775,7 @@ def _check_openvino_devices() -> List[str]:
         import openvino as ov
 
         return list(ov.Core().available_devices)
-    except (ImportError, Exception):
+    except Exception:  # noqa: BLE001  # best-effort: openVINO device probe failed
         return []
 
 
@@ -833,7 +833,7 @@ def validate_device_config(cfg: Any) -> DeviceCheckResult:
                     for i in range(torch.cuda.device_count())
                 ]
                 return ", ".join(f"GPU {i}: {n}" for i, n in enumerate(names))
-        except Exception:
+        except Exception:  # noqa: BLE001  # best-effort: CUDA device listing failed
             pass
         return "unknown"
 
@@ -1381,7 +1381,7 @@ def cuda_vram_check(threshold: float = 0.75) -> bool:
         if used_fraction >= threshold:
             torch.cuda.empty_cache()
             return True
-    except (ImportError, Exception):
+    except Exception:  # noqa: BLE001  # best-effort: CUDA capability probe failed
         pass
     return False
 

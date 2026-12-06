@@ -961,7 +961,7 @@ class CppFileReader(BaseFileReader):
     ) -> List[Document]:
         try:
             text, _ = read_file_with_encoding_and_bytes(file)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  # a bad file must not abort indexing of the others
             log_warn(f"Failed to read {file}: {exc}")
             return []
 
@@ -991,7 +991,7 @@ class CppFileReader(BaseFileReader):
                     a, b = _definition_count(alt), _definition_count(tree)
                     if a > b or (a == b and _error_bytes(alt) < _error_bytes(tree)):
                         tree, used, parse_bytes = alt, alt_used, blanked
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  # a bad file must not abort indexing of the others
             log_warn(f"Tree-sitter parse failed for {file}: {exc}")
             return self._full_file(file, text)
 
@@ -1228,7 +1228,7 @@ class _ChunkCollector:
         buf = b"\n" * pad + data[a:b]
         try:
             tree = self.parser.parse(buf)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001  # a bad file must not abort indexing of the others
             return False
         sub = _ChunkCollector(
             self.file_name, self.file_path, self.unit_name,

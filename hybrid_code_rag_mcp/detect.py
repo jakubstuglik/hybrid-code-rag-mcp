@@ -97,7 +97,7 @@ def ram_gb() -> float:
         import psutil
 
         return round(psutil.virtual_memory().total / 2**30, 1)
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001  # best-effort: could not read total RAM through psutil
         return 0.0
 
 

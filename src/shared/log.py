@@ -35,16 +35,16 @@ def _safe_write(stream, msg):
         enc = getattr(stream, "encoding", None) or "utf-8"
         try:
             stream.write(msg.encode(enc, errors="replace").decode(enc, errors="replace"))
-        except Exception:
+        except Exception:  # noqa: BLE001  # logging fallback must never raise
             pass
-    except Exception:
+    except Exception:  # noqa: BLE001  # logging fallback must never raise
         pass
 
 
 def _safe_flush(stream):
     try:
         stream.flush()
-    except Exception:
+    except Exception:  # noqa: BLE001  # logging fallback must never raise
         pass
 
 
@@ -100,7 +100,7 @@ def _emit(text: str) -> None:
     """Print one line to the active stream; logging must never crash the caller."""
     try:
         print(text, file=_stream, flush=True)
-    except Exception:
+    except Exception:  # noqa: BLE001  # logging must never crash the caller; falls back to a safe write
         _safe_write(_stream, text + "\n")
         _safe_flush(_stream)
 

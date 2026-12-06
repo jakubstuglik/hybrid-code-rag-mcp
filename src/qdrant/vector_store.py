@@ -106,7 +106,7 @@ def get_sparse_encoder(
                 providers=["CUDAExecutionProvider"],
             )
             log("Sparse encoder loaded on GPU (CUDAExecutionProvider)")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  # CUDA provider failure falls back to the CPU sparse encoder
             log_warn(
                 f"CUDAExecutionProvider unavailable ({exc}), "
                 f"falling back to CPU for sparse encoder"
@@ -190,7 +190,7 @@ def detect_collection_mode(
 
     try:
         info = client.get_collection(collection_name=collection_name)
-    except (UnexpectedResponse, Exception):
+    except (UnexpectedResponse, Exception):  # noqa: BLE001  # best-effort: could not read the collection to detect its mode
         return "unknown"
 
     vectors_config = info.config.params.vectors

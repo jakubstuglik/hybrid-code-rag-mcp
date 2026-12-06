@@ -97,7 +97,7 @@ def get_config(config_path: str = None, config_name: str = None) -> types.Module
         override_mod = module_from_spec(spec)
         try:
             spec.loader.exec_module(override_mod)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # a broken override file falls back to the base config
             log_warn(f"[config_loader] Error loading {override_path}: {e}")
             return base_config
 

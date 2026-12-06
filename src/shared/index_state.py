@@ -170,7 +170,7 @@ def build_source_snapshots(manifest: dict, cfg: Any) -> dict:
                 "fingerprint": fingerprint_files(matched),
                 "indexed_at": now,
             }
-    except Exception:
+    except Exception:  # noqa: BLE001  # best-effort: could not build source snapshots
         pass
 
     return snapshots
@@ -479,5 +479,5 @@ def _git_freshness_fast(
             ["rev-parse", "--verify", main_branch], repo, timeout=1
         ).stdout.strip()
         return (live, "yes" if live == indexed_commit else "no")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001  # git probe: any failure is shown as "unavailable" in the report
         return (f"unavailable ({exc})", "unknown")

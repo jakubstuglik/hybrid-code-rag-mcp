@@ -143,7 +143,7 @@ def get_gpu_vram_info(gpu_index: int = 0) -> Dict[str, Any]:
     except FileNotFoundError:
         # nvidia-smi not on PATH — no NVIDIA GPU or driver not installed
         pass
-    except Exception:
+    except Exception:  # noqa: BLE001  # best-effort: nvidia-smi VRAM query failed
         pass
 
     # ── Shared VRAM estimate ─────────────────────────────────────────
@@ -197,7 +197,7 @@ def _estimate_shared_vram_mb() -> int:
                             return min(total_mb // 2, 16384)
             except (FileNotFoundError, PermissionError):
                 pass
-    except Exception:
+    except Exception:  # noqa: BLE001  # best-effort: shared VRAM estimate failed
         pass
     return 0
 
@@ -460,7 +460,7 @@ def resolve_embed_max_seq_length(config_module: Any) -> int:
                 gpus = _detect_available_gpus()
                 if gpus:
                     gpu_index = _pick_best_gpu(gpus)["index"]
-            except Exception:
+            except Exception:  # noqa: BLE001  # best-effort: GPU auto-detection failed; using GPU 0
                 gpu_index = 0
 
         gpu_info = get_gpu_vram_info(gpu_index)
