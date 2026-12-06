@@ -27,6 +27,10 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 
 ## [Unreleased]
 
+### Added
+- `HCR_DEBUG=1` prints `[DEBUG]` lines with tracebacks for failures that the
+  indexer, the MCP server and the launcher otherwise swallow. Off by default.
+
 ### Deprecated
 - The per-repository `diff_full_reindex_threshold` key in `git_repo` entries of
   `SOURCE_DIRS` never had any effect: the indexer only reads the global

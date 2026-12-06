@@ -1,4 +1,3 @@
-import logging
 import asyncio
 import contextvars
 import os
@@ -11,10 +10,8 @@ from llama_index.vector_stores.qdrant import QdrantVectorStore
 from llama_index.core import StorageContext
 import config as _base_config
 
-from shared.log import log, log_warn
+from shared.log import log, log_warn, log_debug
 from shared.qdrant_client import get_qdrant_client_pair
-
-_LOG = logging.getLogger(__name__)
 
 
 # ── Sparse encoder cache ─────────────────────────────────────────────
@@ -194,7 +191,7 @@ def detect_collection_mode(
     try:
         info = client.get_collection(collection_name=collection_name)
     except (UnexpectedResponse, Exception):  # noqa: BLE001  # best-effort: could not read the collection to detect its mode
-        _LOG.debug("could not read the collection to detect its mode", exc_info=True)
+        log_debug("could not read the collection to detect its mode", exc_info=True)
         return "unknown"
 
     vectors_config = info.config.params.vectors

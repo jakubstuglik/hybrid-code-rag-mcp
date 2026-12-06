@@ -2,7 +2,6 @@
 Main entry point for RAG indexer.
 """
 
-import logging
 import os
 import sys
 import gc
@@ -34,7 +33,7 @@ os.environ["TORCHVISION_DISABLE_META_REGISTRATIONS"] = "1"
 
 import config_loader  # noqa: E402  # needs sys.path and env var set above
 from config_loader import resolve_source_entries  # noqa: E402  # needs sys.path and env var set above
-from shared.log import log, log_raw, log_error, log_warn  # noqa: E402  # needs sys.path and env var set above
+from shared.log import log, log_raw, log_error, log_warn, log_debug  # noqa: E402  # needs sys.path and env var set above
 from shared.version import __version__ as HCR_VERSION  # noqa: E402  # needs sys.path and env var set above
 from shared.embedding import (  # noqa: E402  # needs sys.path and env var set above
     get_embed_model,
@@ -92,8 +91,6 @@ from shared.sql_dialect import (  # noqa: E402  # needs sys.path and env var set
     sql_dialect_changed,
     sql_dialect_for_file,
 )
-
-_LOG = logging.getLogger(__name__)
 
 # Sentinel for build_branch_resolver() default arg (distinguish "not passed" from None)
 _SENTINEL: Any = object()
@@ -434,7 +431,7 @@ def get_current_file_states():
             state.update(sql_dialect_for_file(source_dir, f.name))
             return path_key, state
         except Exception:  # noqa: BLE001  # a file that cannot be read or hashed is skipped
-            _LOG.debug("could not hash or stat a file; skipping it", exc_info=True)
+            log_debug("could not hash or stat a file; skipping it", exc_info=True)
             return None
 
     for source_dir in resolve_source_entries(config):
@@ -3433,7 +3430,7 @@ def _perform_refresh_qdrant_impl(
                 else:
                     is_no_content = True
             except Exception:  # noqa: BLE001  # an unreadable file is classified as having no content
-                _LOG.debug("could not stat a file while classifying skipped files", exc_info=True)
+                log_debug("could not stat a file while classifying skipped files", exc_info=True)
                 is_no_content = True
         else:
             ids = [_make_id(file_key, i) for i in range(len(nodes))]
@@ -4329,7 +4326,7 @@ def run_calculate_histogram():
                                 )
                                 branch_histogram.increment_files()
                         except Exception:  # noqa: BLE001  # histogram statistics are best-effort
-                            _LOG.debug("could not load nodes for the chunk histogram", exc_info=True)
+                            log_debug("could not load nodes for the chunk histogram", exc_info=True)
 
                     if branch_histogram.total_chunks > 0:
                         bh_path = branch_histogram.save(
@@ -4494,7 +4491,7 @@ if args.collect_perf_stats:
                 if _gpus:
                     _monitor_gpu = _pick_best_gpu(_gpus)["index"]
             except Exception:  # noqa: BLE001  # best-effort: GPU auto-detection failed; keeping the configured GPU
-                _LOG.debug("GPU auto-detection failed; keeping the configured GPU", exc_info=True)
+                log_debug("GPU auto-detection failed; keeping the configured GPU", exc_info=True)
         else:
             try:
                 _monitor_gpu = int(_tei_gpu)
@@ -4510,7 +4507,7 @@ if args.collect_perf_stats:
                 if _gpus:
                     _monitor_gpu = _pick_best_gpu(_gpus)["index"]
             except Exception:  # noqa: BLE001  # best-effort: GPU auto-detection failed; keeping the configured GPU
-                _LOG.debug("GPU auto-detection failed; keeping the configured GPU", exc_info=True)
+                log_debug("GPU auto-detection failed; keeping the configured GPU", exc_info=True)
         elif _dev.startswith("cuda:"):
             try:
                 _monitor_gpu = int(_dev.split(":")[1])

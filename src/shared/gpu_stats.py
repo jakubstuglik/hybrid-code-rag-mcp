@@ -17,7 +17,6 @@ Usage:
     stop_gpu_stats()
 """
 
-import logging
 import csv
 import subprocess
 import sys
@@ -33,9 +32,7 @@ try:
 except ImportError:
     _HAS_PSUTIL = False
 
-from shared.log import log, log_warn
-
-_LOG = logging.getLogger(__name__)
+from shared.log import log, log_warn, log_debug
 
 
 # ── Module state ─────────────────────────────────────────────────────
@@ -94,7 +91,7 @@ def _detect_gpu_luid(gpu_index: Optional[int] = None) -> Optional[str]:
             elif luids:
                 return luids[0]
     except Exception:  # noqa: BLE001  # best-effort: GPU LUID detection failed
-        _LOG.debug("GPU LUID detection failed", exc_info=True)
+        log_debug("GPU LUID detection failed", exc_info=True)
     return None
 
 
@@ -125,7 +122,7 @@ def _read_shared_vram_mb(instance: str) -> Optional[float]:
         if result.returncode == 0 and result.stdout.strip():
             return float(result.stdout.strip()) / (1024 * 1024)  # bytes → MiB
     except Exception:  # noqa: BLE001  # best-effort: GPU memory sample (performance counters) failed
-        _LOG.debug("GPU memory sample (performance counters) failed", exc_info=True)
+        log_debug("GPU memory sample (performance counters) failed", exc_info=True)
     return None
 
 
@@ -170,7 +167,7 @@ def _read_nvidia_smi(gpu_index: Optional[int] = None) -> Optional[dict]:
     except FileNotFoundError:
         pass
     except Exception:  # noqa: BLE001  # best-effort: nvidia-smi sample failed
-        _LOG.debug("nvidia-smi sample failed", exc_info=True)
+        log_debug("nvidia-smi sample failed", exc_info=True)
     return None
 
 
@@ -288,7 +285,7 @@ def _collector_loop(csv_path: Path, interval: float) -> None:
                 writer = csv.writer(f)
                 writer.writerow(row)
         except Exception:  # noqa: BLE001  # best-effort: could not append a GPU stats row
-            _LOG.debug("could not append a GPU stats row", exc_info=True)  # Don't crash the indexer over stats
+            log_debug("could not append a GPU stats row", exc_info=True)  # Don't crash the indexer over stats
 
         sample_count += 1
         _stop_event.wait(interval)

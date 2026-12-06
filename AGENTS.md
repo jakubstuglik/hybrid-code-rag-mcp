@@ -292,9 +292,10 @@ Run linting. CI runs exactly `ruff check .`; the rules live in `[tool.ruff]` in
 `ruff check .` clean. Fix the finding instead of ignoring it. A deliberate exception
 needs a line-level comment with a reason: `# noqa: E402  # <why>` for an import that
 must follow the `sys.path` bootstrap, `# noqa: BLE001  # <why>` for a blind
-`except Exception`. An `except Exception` that stays must also log (`log_warn`, or
-a debug-level `logging` call with `exc_info=True` on a hot path), except inside
-`shared/log.py` itself. A stale `# noqa` fails CI (RUF100).
+`except Exception`. An `except Exception` that stays must also log: `log_warn` when
+the failure changes a decision or the user should know, `log_debug(..., exc_info=True)`
+for probes and hot paths (see Logging). Only `shared/log.py` itself is exempt. A
+stale `# noqa` fails CI (RUF100).
 
 ```bash
 ruff check .                       # same as CI
@@ -376,18 +377,20 @@ def process_documents(docs: List[Document]) -> List[TextNode]:
 All output goes through `shared/log.py`. **Never use `print()` directly.**
 
 ```python
-from shared.log import log, log_raw, log_error, log_warn
+from shared.log import log, log_raw, log_error, log_warn, log_debug
 
 log("Starting indexing...")          # [2026-03-06 14:23:05] Starting indexing...
 log_raw("=" * 70)                    # ======...  (no timestamp, for tables/separators)
 log_error("File not found: x.pas")   # [2026-03-06 14:23:05] [ERROR] File not found: x.pas
 log_warn("Skipping empty file")      # [2026-03-06 14:23:05] [WARN] Skipping empty file
+log_debug("probe failed", exc_info=True)  # [..] [DEBUG] ...  only when HCR_DEBUG=1
 ```
 
 Guidelines:
 - **Operational messages** use `log()` (timestamped) -- progress, status changes, completion
 - **Tables and summaries** use `log_raw()` (no timestamp) -- formatting, separators, blank lines
 - **Errors** use `log_error()`, **warnings** use `log_warn()`
+- **Debug** output uses `log_debug()`: silent unless the environment sets `HCR_DEBUG=1`, then it goes to the same stream and tee as the rest. Use it for probes and hot paths that swallow an expected failure (per file, per sample, per query); call it with `exc_info=True` inside the `except` block to get the traceback. The launcher package `hybrid_code_rag_mcp` cannot import `shared.log` and has the same two helpers in `hybrid_code_rag_mcp/_log.py` (stderr)
 - **MCP server** calls `configure(stream=sys.stderr)` at startup (required for stdio JSON-RPC transport)
 - All output is flushed immediately (important for long indexing runs)
 - The only file that legitimately uses `print()` is `shared/log.py` itself

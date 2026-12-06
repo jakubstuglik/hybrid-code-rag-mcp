@@ -57,15 +57,12 @@ Generic core + per-reader profiles:
     registered profile.
 """
 
-import logging
 import re
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
-from shared.log import log
+from shared.log import log, log_debug
 from shared.rerank_profile import QueryDomain, RerankProfile, compile_all
-
-_LOG = logging.getLogger(__name__)
 
 # ────────────────────────────────────────────────────────────────────
 # Over-fetch configuration
@@ -235,7 +232,7 @@ class ProfileSet:
                 if candidate is not None and candidate.name in self.names:
                     profile = candidate
             except Exception:  # noqa: BLE001  # registry import issues must not break ranking
-                _LOG.debug("rerank profile lookup failed", exc_info=True)
+                log_debug("rerank profile lookup failed", exc_info=True)
                 profile = None
         self._profile_by_ext[ext] = profile
         return profile
@@ -972,7 +969,7 @@ def _node_text(n) -> str:
             value = get_content()
             return value if isinstance(value, str) else ""
         except Exception:  # noqa: BLE001  # best-effort: could not get node text for reranking
-            _LOG.debug("could not get node text for reranking", exc_info=True)
+            log_debug("could not get node text for reranking", exc_info=True)
             return ""
     return ""
 

@@ -4,15 +4,13 @@
 
 from __future__ import annotations
 
-import logging
 import tomllib
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from hybrid_code_rag_mcp import paths
-
-_LOG = logging.getLogger(__name__)
+from hybrid_code_rag_mcp._log import log_warn
 
 EMBEDDERS = ("tei-docker", "onnx")
 DEVICES = ("cpu", "cuda")
@@ -133,6 +131,6 @@ def list_repos() -> List[Repo]:
         try:
             out.append(_from_dict(Repo, _read(f)))
         except Exception as exc:  # noqa: BLE001  # a broken file should not hide the others
-            _LOG.warning("Skipping unreadable repo settings file %s: %s", f, exc)
+            log_warn(f"Skipping unreadable repo settings file {f}: {exc}")
             continue
     return out

@@ -21,7 +21,7 @@ from unittest.mock import patch
 import pytest
 
 import shared.log as log_module
-from shared.log import configure, log, log_error, log_raw, log_warn
+from shared.log import configure, log, log_debug, log_error, log_raw, log_warn
 
 
 # ────────────────────────────────────────────────
@@ -305,6 +305,50 @@ class TestLogWarn:
         log_warn("File encoding is not UTF-8: unit2.pas")
         output = _reset_stream.getvalue()
         assert "File encoding is not UTF-8: unit2.pas" in output
+
+
+class TestLogDebug:
+    """Tests for log_debug() - silent unless HCR_DEBUG=1."""
+
+    def test_silent_by_default(self, _reset_stream, monkeypatch):
+        monkeypatch.delenv("HCR_DEBUG", raising=False)
+        log_debug("probe failed")
+        assert _reset_stream.getvalue() == ""
+
+    def test_silent_for_other_values(self, _reset_stream, monkeypatch):
+        monkeypatch.setenv("HCR_DEBUG", "0")
+        log_debug("probe failed")
+        assert _reset_stream.getvalue() == ""
+
+    def test_prints_when_enabled(self, _reset_stream, monkeypatch):
+        monkeypatch.setenv("HCR_DEBUG", "1")
+        log_debug("probe failed")
+        assert re.fullmatch(
+            r"\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\] \[DEBUG\] probe failed\n",
+            _reset_stream.getvalue(),
+        )
+
+    def test_exc_info_appends_traceback(self, _reset_stream, monkeypatch):
+        monkeypatch.setenv("HCR_DEBUG", "1")
+        try:
+            raise ValueError("boom")
+        except ValueError:
+            log_debug("probe failed", exc_info=True)
+        output = _reset_stream.getvalue()
+        assert "[DEBUG] probe failed" in output
+        assert "ValueError: boom" in output
+
+    def test_exc_info_outside_handler_adds_nothing(self, _reset_stream, monkeypatch):
+        monkeypatch.setenv("HCR_DEBUG", "1")
+        log_debug("probe failed", exc_info=True)
+        assert "NoneType" not in _reset_stream.getvalue()
+
+    def test_uses_the_configured_stream(self, monkeypatch):
+        monkeypatch.setenv("HCR_DEBUG", "1")
+        other = io.StringIO()
+        configure(other)
+        log_debug("to the tee too")
+        assert "to the tee too" in other.getvalue()
 
 
 # ────────────────────────────────────────────────

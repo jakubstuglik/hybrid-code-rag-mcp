@@ -24,15 +24,12 @@ from the local Hugging Face / fastembed cache and are downloaded only the
 first time a model is used, the same way the BM25 sparse model is.
 """
 
-import logging
 import math
 import threading
 from dataclasses import dataclass
 from typing import Any, List, Optional, Sequence, Tuple
 
-from shared.log import log, log_warn
-
-_LOG = logging.getLogger(__name__)
+from shared.log import log, log_warn, log_debug
 
 _DEFAULT_POOL = 32
 _DEFAULT_WEIGHT = 0.5
@@ -197,7 +194,7 @@ def _chunk_text(node: Any) -> str:
     try:
         value = get_content()
     except Exception:  # noqa: BLE001  # a chunk that cannot be read is empty text
-        _LOG.debug("could not get node content for the cross-encoder", exc_info=True)
+        log_debug("could not get node content for the cross-encoder", exc_info=True)
         return ""
     return value if isinstance(value, str) else ""
 

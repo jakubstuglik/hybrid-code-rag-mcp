@@ -42,7 +42,6 @@ connection on its own.
 
 from __future__ import annotations
 
-import logging
 import hashlib
 import json
 import math
@@ -52,9 +51,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from shared.log import log, log_warn
-
-_LOG = logging.getLogger(__name__)
+from shared.log import log, log_warn, log_debug
 
 # ── Reserved ids and keys ─────────────────────────────────────────
 
@@ -151,7 +148,7 @@ def collection_vector_params(client: Any, collection_name: str) -> Optional[dict
         info = client.get_collection(collection_name=collection_name)
         params = info.config.params
     except Exception:  # noqa: BLE001  # best-effort: could not read collection vector params
-        _LOG.debug("could not read collection vector params", exc_info=True)
+        log_debug("could not read collection vector params", exc_info=True)
         return None
     vectors = getattr(params, "vectors", None)
     sparse = getattr(params, "sparse_vectors", None) or {}
@@ -187,14 +184,14 @@ def collection_has_points(client: Any, collection_name: str) -> bool:
     try:
         info = client.get_collection(collection_name=collection_name)
     except Exception:  # noqa: BLE001  # best-effort: could not read the collection to check for points
-        _LOG.debug("could not read the collection to check for points", exc_info=True)
+        log_debug("could not read the collection to check for points", exc_info=True)
         return False
     count = getattr(info, "points_count", None)
     if count is None:
         try:
             count = client.count(collection_name=collection_name, exact=True).count
         except Exception:  # noqa: BLE001  # best-effort: could not count points in the collection
-            _LOG.debug("could not count points in the collection", exc_info=True)
+            log_debug("could not count points in the collection", exc_info=True)
             return False
     try:
         return int(count or 0) > 0
@@ -219,7 +216,7 @@ def read_collection_metadata(client: Any, collection_name: str) -> Optional[dict
     try:
         info = client.get_collection(collection_name=collection_name)
     except Exception:  # noqa: BLE001  # best-effort: could not read collection metadata
-        _LOG.debug("could not read collection metadata", exc_info=True)
+        log_debug("could not read collection metadata", exc_info=True)
         return None
     meta = getattr(getattr(info, "config", None), "metadata", None)
     return dict(meta) if isinstance(meta, dict) else {}
@@ -346,7 +343,7 @@ def read_index_state(client: Any, collection_name: str) -> Tuple[Optional[dict],
     try:
         payloads = read_reserved_points(client, collection_name, [STATE_POINT_ID])
     except Exception:  # noqa: BLE001  # best-effort: could not read the index state point
-        _LOG.debug("could not read the index state point", exc_info=True)
+        log_debug("could not read the index state point", exc_info=True)
         return None, None
     doc = payloads.get(STATE_POINT_ID, {}).get(INDEX_STATE_KEY)
     if isinstance(doc, dict):
@@ -833,7 +830,7 @@ def served_model_name(embed_model: Any) -> Optional[str]:
     try:
         return fn()
     except Exception:  # noqa: BLE001  # informational only
-        _LOG.debug("served-model lookup failed", exc_info=True)
+        log_debug("served-model lookup failed", exc_info=True)
         return None
 
 
@@ -940,7 +937,7 @@ def read_provenance(client: Any, collection_name: str) -> Tuple[Optional[dict], 
             PROVENANCE_POINT_ID
         )
     except Exception:  # noqa: BLE001  # best-effort: could not read the provenance point
-        _LOG.debug("could not read the provenance point", exc_info=True)
+        log_debug("could not read the provenance point", exc_info=True)
         payload = None
     prov = None
     legacy = None

@@ -23,12 +23,10 @@ for _p in (_root, _here):
 
 
 import config_loader  # noqa: E402  # sys.path is set up above
-from shared.log import configure as log_configure, log, log_error  # noqa: E402  # sys.path is set up above
+from shared.log import configure as log_configure, log, log_error, log_debug  # noqa: E402  # sys.path is set up above
 from shared.qdrant_client import get_qdrant_client  # noqa: E402  # sys.path is set up above
 from shared.docker_utils import ensure_qdrant_running, ensure_tei_running  # noqa: E402  # sys.path is set up above
 from shared.index_meta import ProvenanceMismatchError  # noqa: E402  # sys.path is set up above
-
-_LOG = logging.getLogger(__name__)
 
 # Shown to MCP clients as the ``query`` parameter description of the search
 # tool. Embeddings and the reranker work best in English, whatever language
@@ -247,7 +245,7 @@ def main():
         try:
             return int(value)
         except Exception:  # noqa: BLE001  # any bad value means "not set"
-            _LOG.debug("not an integer; ignoring the value", exc_info=True)
+            log_debug("not an integer; ignoring the value", exc_info=True)
             return None
 
     def _load_snippet_from_file(meta, max_chars: int = 4000) -> str:
@@ -269,7 +267,7 @@ def main():
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except Exception:  # noqa: BLE001  # best-effort: could not read a snippet file
-            _LOG.debug("could not read a snippet file", exc_info=True)
+            log_debug("could not read a snippet file", exc_info=True)
             return ""
 
         start_line = (

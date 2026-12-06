@@ -1,11 +1,10 @@
-import logging
 from typing import Any, Dict, List, Tuple
 from pathlib import Path
 from collections import defaultdict
 
 from llama_index.core.schema import TextNode
 
-from shared.log import log, log_raw
+from shared.log import log, log_raw, log_debug
 from shared.readers import get_reader
 from shared.readers.ui_reader import configure_ui_chunk_context
 from shared.symbol_policy import configure_symbol_policy
@@ -16,8 +15,6 @@ from shared.manifest import (
     normalize_file_key,
     resolve_key_to_disk_path,
 )
-
-_LOG = logging.getLogger(__name__)
 
 
 def load_all_sources(cfg: Any = None) -> Tuple[List[TextNode], Dict[str, dict]]:
@@ -102,7 +99,7 @@ def load_all_sources(cfg: Any = None) -> Tuple[List[TextNode], Dict[str, dict]]:
                     "hash": compute_file_hash(f),
                 }
             except Exception:  # noqa: BLE001  # best-effort: could not stat a source file; skipping it
-                _LOG.debug("could not stat a source file; skipping it", exc_info=True)
+                log_debug("could not stat a source file; skipping it", exc_info=True)
 
         log(f"      Created {len(dir_nodes)} nodes")
         all_nodes.extend(dir_nodes)

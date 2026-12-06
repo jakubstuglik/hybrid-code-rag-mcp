@@ -34,7 +34,6 @@ The backend family stored in collection provenance is ``"onnx"``.
 
 from __future__ import annotations
 
-import logging
 import os
 import threading
 from typing import Any, Callable, List, Optional
@@ -42,9 +41,7 @@ from typing import Any, Callable, List, Optional
 from llama_index.core.bridge.pydantic import PrivateAttr
 
 from shared.embedding import TEIEmbedding, _embed_batched
-from shared.log import log
-
-_LOG = logging.getLogger(__name__)
+from shared.log import log, log_debug
 
 # Measured on CPU (jina-embeddings-v2-base-code): one chunk per call is
 # ~2x faster than padded batches of 4-16, and half the logical cores beats
@@ -62,7 +59,7 @@ def _preload_cuda_dlls() -> None:
         if callable(preload):
             preload()
     except Exception:  # noqa: BLE001  # best effort; provider check below decides
-        _LOG.debug("CUDA DLL preload failed", exc_info=True)
+        log_debug("CUDA DLL preload failed", exc_info=True)
 
 
 def _active_providers(model: Any) -> List[str]:
@@ -74,7 +71,7 @@ def _active_providers(model: Any) -> List[str]:
         try:
             return list(get())
         except Exception:  # noqa: BLE001  # best-effort: could not list active ONNX providers
-            _LOG.debug("could not list active ONNX providers", exc_info=True)
+            log_debug("could not list active ONNX providers", exc_info=True)
             return []
     return []
 
