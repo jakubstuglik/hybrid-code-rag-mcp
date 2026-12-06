@@ -14,11 +14,11 @@ import pytest
 pytest.importorskip("typer")
 pytest.importorskip("questionary")
 
-from typer.testing import CliRunner  # noqa: E402
+from typer.testing import CliRunner
 
-from hybrid_code_rag_mcp import clients, configgen, engine, paths, qdrant_bin  # noqa: E402
-from hybrid_code_rag_mcp.progress import IndexProgress  # noqa: E402
-from hybrid_code_rag_mcp.settings import (  # noqa: E402
+from hybrid_code_rag_mcp import clients, configgen, engine, paths, qdrant_bin
+from hybrid_code_rag_mcp.progress import IndexProgress
+from hybrid_code_rag_mcp.settings import (
     Repo, Settings, dumps, list_repos, load_repo, load_settings, save_repo, save_settings,
 )
 

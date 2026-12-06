@@ -296,11 +296,14 @@ Install development dependencies (includes pytest, ruff, black, mypy):
 uv pip install -r requirements/requirements_dev.txt
 ```
 
-Run linting:
+Run linting. CI runs exactly `ruff check .`; the rules and the per-file baseline of
+existing findings live in `[tool.ruff]` in `pyproject.toml`. A change must leave
+`ruff check .` clean. Do not add baseline entries for new code; when you fix the
+findings in a file, remove or shrink its entry.
 
 ```bash
-ruff check .              # Lint all files
-ruff check src/index_rag.py --fix  # Fix issues
+ruff check .                       # same as CI
+ruff check src/index_rag.py --fix  # apply safe fixes in one file
 
 mypy src/index_rag.py  # Type checking
 ```

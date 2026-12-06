@@ -144,7 +144,7 @@ class TestAtomicWrite:
 
         class _Boom:
             def __init__(self, *a, **k):
-                self._f = open(*a, **k)  # noqa: SIM115 - wrapped file
+                self._f = open(*a, **k)  # wrapped file
 
             def __enter__(self):
                 return self

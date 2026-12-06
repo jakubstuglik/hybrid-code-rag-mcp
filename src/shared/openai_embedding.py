@@ -120,7 +120,7 @@ class OpenAICompatEmbedding(TEIEmbedding):
         while True:
             try:
                 return self._request_once(path, body, url)
-            except Exception as exc:  # noqa: BLE001 - classified below
+            except Exception as exc:  # classified below
                 if attempt >= self._retries or not _is_transient_tei_error(
                     exc, TEI_TRANSIENT_HTTP
                 ):

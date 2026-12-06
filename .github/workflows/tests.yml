@@ -22,6 +22,10 @@
 # uv pip install. Committed requirement
 # files are not changed.
 #
+# Lint: `ruff check .` runs before the tests with the pinned ruff from
+# requirements_dev.txt. Existing findings are a per-file baseline in
+# pyproject.toml, so only new findings fail the job.
+#
 # Reader tests that look for private fixtures under test_sources/ (not
 # in this public tree) skip themselves.
 # test_determine_actions_integration.py skips when the sibling
@@ -77,6 +81,14 @@ jobs:
           fi
           uv pip install -r requirements/requirements.txt \
             -r requirements/requirements_dev.txt
+
+      - name: Lint (ruff)
+        run: |
+          # shellcheck disable=SC1091
+          source .venv/bin/activate
+          # Rules and the baseline of existing findings: [tool.ruff] in
+          # pyproject.toml. Fails only on findings that are not in the baseline.
+          ruff check .
 
       - name: Run src_test
         run: |

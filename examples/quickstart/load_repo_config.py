@@ -104,7 +104,7 @@ def load_namespace(path: str | Path) -> dict[str, Any]:
     try:
         code = compile(source, str(config_path), "exec")
         namespace: dict[str, Any] = {}
-        exec(code, namespace)  # noqa: S102 — user-supplied local config
+        exec(code, namespace)  # user-supplied local config
     except SyntaxError as exc:
         where = f"{exc.filename}:{exc.lineno}" if exc.filename else str(config_path)
         detail = exc.msg or "invalid syntax"
