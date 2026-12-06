@@ -61,7 +61,7 @@ import re
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
-from shared.log import log
+from shared.log import log, log_debug
 from shared.rerank_profile import QueryDomain, RerankProfile, compile_all
 
 # ────────────────────────────────────────────────────────────────────
@@ -231,7 +231,8 @@ class ProfileSet:
                 candidate = getattr(reader, "rerank_profile", None) if reader is not None else None
                 if candidate is not None and candidate.name in self.names:
                     profile = candidate
-            except Exception:  # noqa: BLE001 - registry import issues must not break ranking
+            except Exception:  # noqa: BLE001  # registry import issues must not break ranking
+                log_debug("rerank profile lookup failed", exc_info=True)
                 profile = None
         self._profile_by_ext[ext] = profile
         return profile
@@ -296,7 +297,7 @@ def rerank_profiles_for_config(cfg) -> ProfileSet:
 
         for entry in config_loader.resolve_source_entries(cfg):
             extensions.extend(entry.get("extensions") or [])
-    except Exception as exc:  # noqa: BLE001 - config shape varies; fall back below
+    except Exception as exc:  # noqa: BLE001  # config shape varies; fall back below
         log(f"[rerank] could not read source extensions from config: {exc}")
         extensions.extend(getattr(cfg, "EXTENSIONS", None) or [])
 
@@ -967,7 +968,8 @@ def _node_text(n) -> str:
         try:
             value = get_content()
             return value if isinstance(value, str) else ""
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001  # best-effort: could not get node text for reranking
+            log_debug("could not get node text for reranking", exc_info=True)
             return ""
     return ""
 

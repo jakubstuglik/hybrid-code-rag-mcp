@@ -587,11 +587,6 @@ class DelphiFileReader(BaseFileReader):
         # Section breakdown (e.g. "published: 150 fields; private: 60 methods")
         section_desc = "; ".join(section_summaries) if section_summaries else ""
 
-        unit_name = (
-            context_prefix.split("(")[0].split(":")[-1].strip()
-            if ":" in context_prefix
-            else ""
-        )
         summary_sentence = (
             f"// {class_name} is a Delphi {kind}{inherits} "
             f"with {member_desc} ({section_desc})."
@@ -686,7 +681,7 @@ class DelphiFileReader(BaseFileReader):
         documents: List[Document] = []
         try:
             content, content_bytes = read_file_with_encoding_and_bytes(file)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # a bad file must not abort indexing of the others
             log_warn(f"Failed to read {file}: {e}")
             return []
 
@@ -699,7 +694,7 @@ class DelphiFileReader(BaseFileReader):
 
         try:
             tree = _parser.parse(content_bytes)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # a bad file must not abort indexing of the others
             log_warn(f"Tree-sitter parse failed for {file}: {e}")
             # Try to extract unit_name from the raw text for the fallback
             fallback_unit = ""
@@ -727,9 +722,6 @@ class DelphiFileReader(BaseFileReader):
         root = tree.root_node
         unit_name = _get_unit_name(root, content_bytes)
         class_index = _build_class_index(root, content_bytes)
-
-        # Base prefix for chunks not inside a class
-        base_prefix = _build_context_prefix(unit_name, file_name)
 
         # Track which declType nodes have had summaries emitted
         emitted_class_summaries: set = set()

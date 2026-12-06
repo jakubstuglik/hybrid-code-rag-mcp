@@ -30,20 +30,15 @@ Tests cover:
 from pathlib import Path
 from unittest.mock import MagicMock
 
-import pytest
 
 from shared.readers.java_reader import (
     JavaFileReader,
     _build_context_prefix,
     _count_body_lines,
     _get_annotations,
-    _get_class_header,
     _get_identifier,
-    _get_interfaces,
-    _get_method_signature,
     _get_node_text,
     _get_package_name,
-    _get_superclass,
 )
 
 

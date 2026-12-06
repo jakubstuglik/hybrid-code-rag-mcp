@@ -379,7 +379,7 @@ def compute_file_hash(file_path: Path) -> str:
             content = f.read()
         content = content.replace(b"\r\n", b"\n")
         return hashlib.sha256(content).hexdigest()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  # an unreadable file hashes to an empty string and is reported
         log_warn(f"Could not hash {file_path}: {e}")
         return ""
 

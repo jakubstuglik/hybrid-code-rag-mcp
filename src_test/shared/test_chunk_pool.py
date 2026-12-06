@@ -16,11 +16,9 @@ Tests cover:
 """
 
 import json
-import math
 from pathlib import Path
 from unittest.mock import patch
 
-import pytest
 
 import shared.chunk_pool as chunk_pool_mod
 from shared.chunk_pool import (
@@ -662,7 +660,7 @@ class TestChunkHistogramLogSummary:
         h.add_token_lengths([50, 100, 150])
         h.increment_files(1)
 
-        with patch.object(chunk_pool_mod, "log") as mock_log:
+        with patch.object(chunk_pool_mod, "log"):
             with patch.object(chunk_pool_mod, "log_raw") as mock_log_raw:
                 h.log_summary()
                 # log_raw: blank line + chars line + tokens line = 3 calls

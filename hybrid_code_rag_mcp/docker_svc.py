@@ -12,6 +12,7 @@ from typing import List, Optional
 
 from hybrid_code_rag_mcp import paths
 from hybrid_code_rag_mcp.detect import TEI_CPU_IMAGE
+from hybrid_code_rag_mcp._log import log_debug
 
 TEI_CONTAINER = "hybrid-code-rag-mcp-tei"
 QDRANT_CONTAINER = "hybrid-code-rag-mcp-qdrant"
@@ -34,8 +35,8 @@ def _wait(url: str, wait_s: float) -> bool:
             with urllib.request.urlopen(url, timeout=3) as r:
                 if r.status == 200:
                     return True
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:  # noqa: BLE001  # best-effort: Qdrant health probe failed
+            log_debug("Qdrant health probe failed", exc_info=True)
         time.sleep(2)
     return False
 

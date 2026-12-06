@@ -18,11 +18,10 @@ _SRC = REPO / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from guard_common import read_lock_pid  # noqa: E402
-from shared.index_write_lock import (  # noqa: E402
+from guard_common import read_lock_pid  # noqa: E402  # sys.path is set up above
+from shared.index_write_lock import (  # noqa: E402  # sys.path is set up above
     EXIT_LOCKED,
     IndexLocked,
-    acquire_for_index,
     acquire_write_lock,
     lock_path_for,
     lock_path_for_index,

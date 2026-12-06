@@ -11,7 +11,6 @@ Tests cover:
 """
 
 from pathlib import Path
-from typing import List
 
 import pytest
 
@@ -938,7 +937,7 @@ class TestMakeContextPrefixDescription:
         result = _make_context_prefix(
             "PROCEDURE", "dbo.INV_ItemPrice_GetPriceForCategory", "@p1 int"
         )
-        desc = [l for l in result.split("\n") if "-- Description:" in l][0]
+        desc = [line for line in result.split("\n") if "-- Description:" in line][0]
         desc_text = desc.split("-- Description:")[1].strip()
         # INV -> "Inventory", ItemPrice -> "Item Price", etc.
         assert "inventory" in desc_text, (
@@ -952,7 +951,7 @@ class TestMakeContextPrefixDescription:
     def test_function_description_for_items(self):
         """RPT_DailyExport_Items_Get -> description with 'report daily export items get'."""
         result = _make_context_prefix("FUNCTION", "RPT_DailyExport_Items_Get", None)
-        desc = [l for l in result.split("\n") if "-- Description:" in l][0]
+        desc = [line for line in result.split("\n") if "-- Description:" in line][0]
         desc_text = desc.split("-- Description:")[1].strip()
         # RPT -> "Report"
         assert "report" in desc_text, f"Expected 'report' in: {desc_text}"
@@ -972,7 +971,7 @@ class TestMakeContextPrefixDescription:
         result = _make_context_prefix(
             "PROCEDURE", "dbo.INV_ItemPrice_GetPriceForCategory", None
         )
-        desc = [l for l in result.split("\n") if "-- Description:" in l][0]
+        desc = [line for line in result.split("\n") if "-- Description:" in line][0]
         desc_text = desc.split("-- Description:")[1].strip()
         assert desc_text == desc_text.lower(), (
             f"Description should be lowercased, got: {desc_text}"
@@ -1005,7 +1004,7 @@ class TestMakeContextPrefixDescription:
         """Even a simple name like 'dbo.MyProc' should get a description line."""
         result = _make_context_prefix("PROCEDURE", "dbo.MyProc", None)
         assert "-- Description:" in result
-        desc = [l for l in result.split("\n") if "-- Description:" in l][0]
+        desc = [line for line in result.split("\n") if "-- Description:" in line][0]
         desc_text = desc.split("-- Description:")[1].strip()
         # "MyProc" -> CamelCase split -> "My Proc" lowered -> "my proc"
         assert "my" in desc_text

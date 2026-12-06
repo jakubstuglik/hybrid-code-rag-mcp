@@ -132,7 +132,6 @@ def _create_container(
         volume_path: Host path to mount as Qdrant storage.
         image: Docker image (see ``get_qdrant_image``).
     """
-    import sys
     import platform
 
     log(f"Creating Docker container '{container_name}'...")

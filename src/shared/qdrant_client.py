@@ -17,9 +17,10 @@ Two modes are supported:
 from __future__ import annotations
 
 from types import ModuleType
-from typing import Optional, Tuple
+from typing import TYPE_CHECKING, Tuple
 
-from shared.log import log
+if TYPE_CHECKING:
+    from qdrant_client import AsyncQdrantClient, QdrantClient
 
 
 def get_qdrant_client(

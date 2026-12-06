@@ -11,8 +11,7 @@ parameter takes any configured overlay name, branch or tag.
 
 from typing import List, Optional
 
-from shared.log import log
-
+from shared.log import log_debug, log_warn
 
 # Passed to the MCP search tool's ``branch`` parameter. The value is an
 # overlay label from config (a branch or a moving tag). An unknown or
@@ -240,6 +239,9 @@ def filter_symbol_candidates(
     return surviving
 
 
+_WARNED_MANIFESTS: set = set()
+
+
 def get_branch_tombstones(feature_branch: str, config) -> List[str]:
     """Load tombstones for an overlay (branch or tag) from its manifest.
 
@@ -264,7 +266,13 @@ def get_branch_tombstones(feature_branch: str, config) -> List[str]:
         with open(manifest_path, "r", encoding="utf-8") as f:
             data = json.load(f)
         return data.get("tombstones", [])
-    except Exception:
+    except (OSError, ValueError, AttributeError) as exc:
+        # Called on every overlay search: warn once per manifest, then only with HCR_DEBUG=1
+        if manifest_path not in _WARNED_MANIFESTS:
+            _WARNED_MANIFESTS.add(manifest_path)
+            log_warn(f"Could not read branch tombstones from {manifest_path}: {exc}")
+        else:
+            log_debug(f"Could not read branch tombstones from {manifest_path}: {exc}")
         return []
 
 

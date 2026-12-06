@@ -5,6 +5,12 @@ MCP_SERVER_NAME, MCP_HOST, MCP_PORT)."""
 
 import os
 import sys
+import argparse
+import asyncio
+import logging
+import time
+from pathlib import Path
+from typing import Annotated
 
 # Ensure the project root (for `import config`) and src/ (for `import shared`,
 # `import config_loader`, etc.) are on sys.path when this script is invoked
@@ -15,18 +21,12 @@ for _p in (_root, _here):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import argparse
-import asyncio
-import logging
-import time
-from pathlib import Path
-from typing import Annotated
 
-import config_loader
-from shared.log import configure as log_configure, log, log_error
-from shared.qdrant_client import get_qdrant_client
-from shared.docker_utils import ensure_qdrant_running, ensure_tei_running
-from shared.index_meta import ProvenanceMismatchError  # noqa: E402
+import config_loader  # noqa: E402  # sys.path is set up above
+from shared.log import configure as log_configure, log, log_error, log_debug  # noqa: E402  # sys.path is set up above
+from shared.qdrant_client import get_qdrant_client  # noqa: E402  # sys.path is set up above
+from shared.docker_utils import ensure_qdrant_running, ensure_tei_running  # noqa: E402  # sys.path is set up above
+from shared.index_meta import ProvenanceMismatchError  # noqa: E402  # sys.path is set up above
 
 # Shown to MCP clients as the ``query`` parameter description of the search
 # tool. Embeddings and the reranker work best in English, whatever language
@@ -40,7 +40,7 @@ QUERY_PARAMETER_DESCRIPTION = (
     "inside the English query. Examples: 'where is the PrepareDataSet result "
     "validated', 'which code shows the message \"Accès refusé à l'opération\"', "
     "'how does the sync-interval setting affect retry behaviour', "
-    "'What is TdmMain?'. Prefer concrete symbols when known."
+    "'What is OrderService?'. Prefer concrete symbols when known."
 )
 
 # Server-level MCP instructions (sent to clients on initialize).
@@ -244,7 +244,8 @@ def main():
     def _safe_int(value):
         try:
             return int(value)
-        except Exception:
+        except (TypeError, ValueError, OverflowError):
+            log_debug("not an integer; ignoring the value", exc_info=True)
             return None
 
     def _load_snippet_from_file(meta, max_chars: int = 4000) -> str:
@@ -265,7 +266,8 @@ def main():
 
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
-        except Exception:
+        except OSError:
+            log_debug("could not read a snippet file", exc_info=True)
             return ""
 
         start_line = (
@@ -417,7 +419,8 @@ def main():
         log(f"[MCP] {state_tool_name} enter")
         try:
             report = await asyncio.to_thread(_index_state_report)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  # MCP tool boundary: the error becomes the tool answer
+            log_error(f"[MCP] {state_tool_name} failed: {exc}")
             report = f"# Index state error\n\n{exc}\n"
         log(f"[MCP] {state_tool_name} {time.perf_counter() - t0:.3f}s")
         return report

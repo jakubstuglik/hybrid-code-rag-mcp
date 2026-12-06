@@ -30,6 +30,12 @@ python src/index_rag.py --config project-configs/my_project/config.py --yes
 --calculate-histogram  Generate chunk histograms without embedding or Qdrant
 ```
 
+Set `HCR_DEBUG` to `1`, `true`, `yes` or `on` (case-insensitive) in the environment to print
+extra `[DEBUG]` lines, with tracebacks, for failures that the indexer and the MCP server
+otherwise swallow (probes, per-file reads, optional backends). They use the same stream and
+`--log-to-file` tee as the other log lines. The launcher (`hybrid_code_rag_mcp`) honours the
+same variable and writes to stderr.
+
 ## Indexing Pipeline
 
 The indexer uses a multi-layered optimization pipeline to maximize GPU utilization:

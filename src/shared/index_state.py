@@ -18,6 +18,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from shared.log import log_warn
+
 
 def get_manifest_dir(cfg: Any) -> Path:
     """Return the index directory that holds manifests and logs."""
@@ -170,8 +172,8 @@ def build_source_snapshots(manifest: dict, cfg: Any) -> dict:
                 "fingerprint": fingerprint_files(matched),
                 "indexed_at": now,
             }
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001  # best-effort: could not build source snapshots
+        log_warn(f"Could not build source snapshots: {exc}")
 
     return snapshots
 
@@ -472,12 +474,13 @@ def _git_freshness_fast(
 ) -> tuple[str, str]:
     """Optional live check; 1s timeout, never used on default MCP path."""
     try:
-        from shared.git_ops import GitError, _run_git
+        from shared.git_ops import _run_git
 
         repo = str(Path(repo_path).resolve())
         live = _run_git(
             ["rev-parse", "--verify", main_branch], repo, timeout=1
         ).stdout.strip()
         return (live, "yes" if live == indexed_commit else "no")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001  # git probe: any failure is shown as "unavailable" in the report
+        log_warn(f"Could not compare the indexed commit with {main_branch!r}: {exc}")
         return (f"unavailable ({exc})", "unknown")

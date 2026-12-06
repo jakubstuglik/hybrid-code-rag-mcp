@@ -6,7 +6,6 @@ entries and enum entries with bodies.
 
 from pathlib import Path
 
-import pytest
 
 from shared.readers.kotlin_reader import KotlinFileReader
 

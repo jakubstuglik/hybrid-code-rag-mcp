@@ -2,12 +2,13 @@
 Unified logging for hybrid-code-rag-mcp.
 
 Usage:
-    from shared.log import log, log_raw, log_error, log_warn
+    from shared.log import log, log_raw, log_error, log_warn, log_debug
 
     log("Starting indexing...")          # [2026-03-06 14:23:05] Starting indexing...
     log_raw("=" * 70)                    # ======...  (no timestamp, for tables)
     log_error("File not found: x.pas")   # [2026-03-06 14:23:05] [ERROR] File not found: x.pas
     log_warn("Skipping empty file")      # [2026-03-06 14:23:05] [WARN] Skipping empty file
+    log_debug("probe failed", exc_info=True)  # [..] [DEBUG] ... only when HCR_DEBUG is 1/true/yes/on
 
 To redirect all output to stderr (e.g., MCP stdio transport):
     from shared.log import configure
@@ -20,7 +21,9 @@ To tee all output to both the current stream and a log file:
     close_tee()
 """
 
+import os
 import sys
+import traceback
 from datetime import datetime
 from typing import TextIO
 
@@ -35,16 +38,16 @@ def _safe_write(stream, msg):
         enc = getattr(stream, "encoding", None) or "utf-8"
         try:
             stream.write(msg.encode(enc, errors="replace").decode(enc, errors="replace"))
-        except Exception:
+        except Exception:  # noqa: BLE001  # logging fallback must never raise
             pass
-    except Exception:
+    except Exception:  # noqa: BLE001  # logging fallback must never raise
         pass
 
 
 def _safe_flush(stream):
     try:
         stream.flush()
-    except Exception:
+    except Exception:  # noqa: BLE001  # logging fallback must never raise
         pass
 
 
@@ -100,7 +103,7 @@ def _emit(text: str) -> None:
     """Print one line to the active stream; logging must never crash the caller."""
     try:
         print(text, file=_stream, flush=True)
-    except Exception:
+    except Exception:  # noqa: BLE001  # logging must never crash the caller; falls back to a safe write
         _safe_write(_stream, text + "\n")
         _safe_flush(_stream)
 
@@ -130,3 +133,29 @@ def log_error(msg: str) -> None:
 def log_warn(msg: str) -> None:
     """Print a timestamped warning message."""
     _emit(f"[{_timestamp()}] [WARN] {msg}")
+
+
+def _debug_enabled() -> bool:
+    """True when ``HCR_DEBUG`` is 1, true, yes or on (case-insensitive)."""
+    return os.environ.get("HCR_DEBUG", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def log_debug(msg: str, exc_info: bool = False) -> None:
+    """Print a timestamped debug line when ``HCR_DEBUG`` is 1, true, yes or on.
+
+    Same stream and tee as the other log functions. For handlers that swallow an
+    expected failure on a hot path or a probe: silent by default, one line (plus the
+    traceback with ``exc_info=True``, call it from inside the ``except`` block) when
+    debugging. Never raises.
+    """
+    if not _debug_enabled():
+        return
+    try:
+        text = f"[{_timestamp()}] [DEBUG] {msg}"
+        if exc_info:
+            tb = traceback.format_exc().rstrip()
+            if tb and tb != "NoneType: None":
+                text += "\n" + tb
+        _emit(text)
+    except Exception:  # noqa: BLE001  # debug logging must never crash the caller
+        pass

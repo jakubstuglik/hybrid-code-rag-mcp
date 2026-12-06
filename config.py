@@ -17,7 +17,6 @@
 # the index-specific config on top.
 # ================================================================
 
-from pathlib import Path
 
 # ════════════════════════════════════════════════════════════════════
 # 1. INDEX-SPECIFIC DEFAULTS
@@ -795,11 +794,11 @@ EMBED_TRUNCATE_DIM = None  # e.g. 512 for MRL models
 #     the overlay deletes. If that name has never been indexed, the
 #     filter matches nothing extra and the caller gets main.
 
-# DIFF_FULL_REINDEX_THRESHOLD: if the ratio of changed files to total
-# indexed files in a repo group exceeds this value, the indexer falls
-# back to a full reindex instead of a differential update.
-# This global default can be overridden per git_repo entry via the
-# "diff_full_reindex_threshold" key.
+# DIFF_FULL_REINDEX_THRESHOLD: if the ratio of files changed since the stored
+# commit to all indexed files of a git_repo exceeds this value, the refresh skips
+# the git-diff fast path and compares every file by hash. One global value for
+# all git_repo entries. The per-entry "diff_full_reindex_threshold" key is
+# deprecated: it is still accepted but has no effect.
 DIFF_FULL_REINDEX_THRESHOLD = 0.5
 
 
@@ -813,9 +812,9 @@ DIFF_FULL_REINDEX_THRESHOLD = 0.5
 
 def get_index_path() -> str:
     """Get the full index path based on BASE_PATH and MODEL_PATH."""
-    return f"{BASE_PATH}/{MODEL_PATH}"
+    return f"{BASE_PATH}/{MODEL_PATH}"  # noqa: F821  # BASE_PATH is injected by config_loader
 
 
 def get_qdrant_path() -> str:
     """Get the Qdrant index path (for migration purposes)."""
-    return f"{BASE_PATH}/{MODEL_PATH}"
+    return f"{BASE_PATH}/{MODEL_PATH}"  # noqa: F821  # BASE_PATH is injected by config_loader

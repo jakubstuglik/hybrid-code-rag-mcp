@@ -314,7 +314,7 @@ class DFMFileReader(BaseFileReader):
 
         try:
             content = read_file_with_encoding(file)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # a bad file must not abort indexing of the others
             log_warn(f"Failed to read {file}: {e}")
             return []
 

@@ -29,7 +29,7 @@ def _classic(dir_path: Path, extensions, exclude_patterns):
             try:
                 if not f.is_file():
                     continue
-            except Exception:
+            except OSError:
                 continue
             out.append(f)
     return out

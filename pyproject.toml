@@ -62,3 +62,20 @@ exclude = ["**/__pycache__"]
 [tool.hatch.build.targets.sdist]
 include = ["hybrid_code_rag_mcp", "src", "config.py", "docs/install.md", "LICENSE", "NOTICE", "pyproject.toml"]
 exclude = ["**/__pycache__"]
+
+# --- Lint (ruff) -----------------------------------------------------------
+# CI runs `ruff check .` (the version pinned in requirements/requirements_dev.txt).
+# The tree is clean for these rules with no per-file ignores; keep it that way.
+# Formatting is not enforced here (there is no repo-wide `ruff format` run).
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+# E/F: pycodestyle errors and pyflakes. BLE: blind `except Exception` is flagged
+# unless it carries `# noqa: BLE001  # <why>` (and logs; see AGENTS.md).
+# E402 (import not at top): imports that must follow the `sys.path` bootstrap of
+# an entry script keep `# noqa: E402  # <why>`.
+# RUF100: an unused or stale `# noqa` comment fails the build.
+select = ["E", "F", "BLE", "RUF100"]
+# E501 (line length) is left to the formatter and is not enforced.
+ignore = ["E501"]

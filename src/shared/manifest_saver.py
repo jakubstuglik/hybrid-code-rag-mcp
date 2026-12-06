@@ -380,7 +380,7 @@ class ManifestSaver:
             return
         try:
             future.result()
-        except Exception as exc:  # noqa: BLE001 - logged, next save retries
+        except Exception as exc:  # noqa: BLE001  # logged, next save retries
             self.stats.background_errors += 1
             log_warn(f"[{self._label}] background save failed: {exc}")
         finally:

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from hybrid_code_rag_mcp import paths
+from hybrid_code_rag_mcp._log import log_warn
 
 EMBEDDERS = ("tei-docker", "onnx")
 DEVICES = ("cpu", "cuda")
@@ -129,6 +130,7 @@ def list_repos() -> List[Repo]:
     for f in sorted(d.glob("*/repo.toml")):
         try:
             out.append(_from_dict(Repo, _read(f)))
-        except Exception:  # noqa: BLE001 - a broken file should not hide the others
+        except Exception as exc:  # noqa: BLE001  # a broken file should not hide the others
+            log_warn(f"Skipping unreadable repo settings file {f}: {exc}")
             continue
     return out

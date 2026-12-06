@@ -109,7 +109,7 @@ def _extract_id_info(class_elem: ET.Element) -> Tuple[str, List[str]]:
                     [id_col or id_name],
                 )
             return (f"sequence ID ({gen_short})", [id_col or id_name])
-        return (f"simple ID", [id_col or id_name])
+        return ("simple ID", [id_col or id_name])
 
     # Composite ID
     comp_elem = class_elem.find("composite-id")

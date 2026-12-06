@@ -18,7 +18,7 @@ _SRC = Path(__file__).resolve().parents[2] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
-from shared import embedding as emb  # noqa: E402
+from shared import embedding as emb  # noqa: E402  # sys.path is set up above
 
 PREFIX = "Represent this query for searching relevant code: "
 
@@ -135,13 +135,13 @@ def test_local_tokenizer_users_do_not_overlap():
     def _trunc():
         try:
             emb.check_truncation(model, ["a", "bb"])
-        except Exception as exc:  # noqa: BLE001 - fail the assertion below
+        except Exception as exc:  # noqa: BLE001  # fail the assertion below
             errors.append(exc)
 
     def _embed():
         try:
             emb.embed_dense_batch(model, ["a", "bb"], batch_size=8, max_tokens=100)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001  # fail the assertion below
             errors.append(exc)
 
     threads = [threading.Thread(target=_trunc) for _ in range(4)]

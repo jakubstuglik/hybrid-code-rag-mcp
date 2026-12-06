@@ -223,7 +223,7 @@ class FR3Reader(BaseFileReader):
                     )
                 )
             return documents
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # a bad file must not abort indexing of the others
             log_warn(f"Could not read {file}: {e}")
             return []
 
@@ -375,7 +375,7 @@ class FR3Reader(BaseFileReader):
             # Count procedures in script
             proc_count = script_text.lower().count("procedure ")
             func_count = script_text.lower().count("function ")
-            script_desc = f"Embedded PascalScript"
+            script_desc = "Embedded PascalScript"
             if proc_count or func_count:
                 parts = []
                 if proc_count:

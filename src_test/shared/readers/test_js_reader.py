@@ -27,7 +27,6 @@ from pathlib import Path
 from typing import List
 from unittest.mock import patch
 
-import pytest
 from llama_index.core import Document
 
 import shared.readers.js_reader as js_module
@@ -41,7 +40,6 @@ from shared.readers.js_reader import (
     _get_node_text,
     _get_prototype_method_name,
     _get_superclass_js,
-    _is_amd_define,
     _is_iife,
     _is_prototype_assignment,
     _unwrap_export,

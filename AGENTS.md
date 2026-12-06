@@ -10,14 +10,6 @@ This is a Python RAG (Retrieval Augmented Generation) project that indexes sourc
 libraries (e.g. `psutil`, `pathlib`), avoid OS-specific APIs without fallbacks, and test
 assumptions about paths, subprocess commands, and system APIs on both platforms.
 
-## Tool Name Corrections
-
-Record corrections made to AGENTS.md when tool names in documentation don't match actual available tools:
-
-| Date | Documentation Said | Actual Tool Name | Notes |
-|------|---------------------|------------------|-------|
-| 2026-03-11 | `search_self_rag` | `self-rag_search_self_rag` | MCP server prefix required (`self-rag_` + function name) |
-
 ## Self-Index — MANDATORY Workflow for AI Agents
 
 This project indexes its own source code into a Qdrant vector store. You have a
@@ -33,7 +25,6 @@ in `opencode.json`, so the correct tool name is `self-rag_search_self_rag`.
 **If you encounter a tool name mismatch between AGENTS.md and the actual available tools:**
 1. Note the correct name from the error message ("Available tools: ...")
 2. Fix AGENTS.md to use the correct name
-3. Add a note about this to the "Tool Name Corrections" section below
 
 ### Common Pitfalls — Do NOT Repeat
 
@@ -195,7 +186,14 @@ python src/index_rag.py
 
 # Run with a config override
 python src/index_rag.py --config self-index
+
+# Generate chunk histograms without embedding or Qdrant
+python src/index_rag.py --config self-index --calculate-histogram
 ```
+
+Chunk histograms are branch-aware: `chunk_histogram.json` for the main branch and
+`chunk_histogram_branch_<name>.json` for overlays. The `--calculate-histogram` flag
+generates them without embedding or Qdrant (it still takes the index write lock).
 
 ### Cron Guard Scripts
 
@@ -232,6 +230,14 @@ python src/git_pull_guard.py --config config_myproject
     .venv/bin/python src/git_pull_guard.py --config config_myproject >> /home/user/git_pull.log 2>&1 && \
     .venv/bin/python src/refresh_guard.py --config config_myproject --yes >> /home/user/index_refresh.log 2>&1
 ```
+
+### Before a public push
+
+The repository is public and pushed history is permanent. Before pushing a branch or a
+tag to a public remote, scan every commit being pushed (diffs, commit messages, changed
+paths, tag names and tag messages, and author/committer identities with
+`git log --format='%an %ae %cn %ce'`) for private names. Do this by hand every time.
+Keep the list of names, and hashes of it, out of the repository.
 
 ### Releases
 
@@ -296,11 +302,22 @@ Install development dependencies (includes pytest, ruff, black, mypy):
 uv pip install -r requirements/requirements_dev.txt
 ```
 
-Run linting:
+Run linting. CI runs exactly `ruff check .`; the rules live in `[tool.ruff]` in
+`pyproject.toml` and there are no per-file ignores. A change must leave
+`ruff check .` clean. Fix the finding instead of ignoring it. A deliberate exception
+needs a line-level comment with a reason: `# noqa: E402  # <why>` for an import that
+must follow the `sys.path` bootstrap, `# noqa: BLE001  # <why>` for a blind
+`except Exception`. An `except Exception` that stays must also log: `log_warn` when
+the failure changes a decision or the user should know, `log_debug(..., exc_info=True)`
+for probes and hot paths (see Logging). `src_test/test_except_handlers_log.py` enforces
+this for `src/` and `hybrid_code_rag_mcp/`. The allowlist is per handler (file, function,
+index of the handler in that function) and names the exceptions (the logger itself, and
+handlers that hand the error to another thread, to `check.errors`, or re-raise on every path).
+A stale `# noqa` fails CI (RUF100).
 
 ```bash
-ruff check .              # Lint all files
-ruff check src/index_rag.py --fix  # Fix issues
+ruff check .                       # same as CI
+ruff check src/index_rag.py --fix  # apply safe fixes in one file
 
 mypy src/index_rag.py  # Type checking
 ```
@@ -378,37 +395,29 @@ def process_documents(docs: List[Document]) -> List[TextNode]:
 All output goes through `shared/log.py`. **Never use `print()` directly.**
 
 ```python
-from shared.log import log, log_raw, log_error, log_warn
+from shared.log import log, log_raw, log_error, log_warn, log_debug
 
 log("Starting indexing...")          # [2026-03-06 14:23:05] Starting indexing...
 log_raw("=" * 70)                    # ======...  (no timestamp, for tables/separators)
 log_error("File not found: x.pas")   # [2026-03-06 14:23:05] [ERROR] File not found: x.pas
 log_warn("Skipping empty file")      # [2026-03-06 14:23:05] [WARN] Skipping empty file
+log_debug("probe failed", exc_info=True)  # [..] [DEBUG] ...  only when HCR_DEBUG is 1/true/yes/on
 ```
 
 Guidelines:
 - **Operational messages** use `log()` (timestamped) -- progress, status changes, completion
 - **Tables and summaries** use `log_raw()` (no timestamp) -- formatting, separators, blank lines
 - **Errors** use `log_error()`, **warnings** use `log_warn()`
+- **Debug** output uses `log_debug()`: silent unless the environment sets `HCR_DEBUG` to `1`, `true`, `yes` or `on` (case-insensitive), then it goes to the same stream and tee as the rest. Use it for probes and hot paths that swallow an expected failure (per file, per sample, per query); call it with `exc_info=True` inside the `except` block to get the traceback. The launcher package `hybrid_code_rag_mcp` cannot import `shared.log` and has the same two helpers in `hybrid_code_rag_mcp/_log.py` (stderr)
 - **MCP server** calls `configure(stream=sys.stderr)` at startup (required for stdio JSON-RPC transport)
 - All output is flushed immediately (important for long indexing runs)
 - The only file that legitimately uses `print()` is `shared/log.py` itself
 
 ### Error Handling
 
-- Use try/except blocks with specific exception types when possible
+- Use try/except with a specific exception type when the possible errors are known
 - Include informative error messages
 - Use `log_warn()` or `log_error()` from `shared.log` for error output
-
-```python
-from shared.log import log_warn
-
-try:
-    tree = parser_global.parse(bytes(content, "utf8"))
-except Exception as e:
-    log_warn(f"Tree-sitter parse failed for {file_path}: {e}")
-    continue
-```
 
 ### Docstrings
 
@@ -492,510 +501,6 @@ If using VS Code, add to `.vscode/settings.json`:
     "python.analysis.typeCheckingMode": "basic"
 }
 ```
-
----
-
-## Completed: Chunking Strategy Overhaul
-
-All readers have been redesigned and validated through 10 rounds of test-index evaluation,
-achieving **14/14 PASS** on a comprehensive query suite. The embedding model bug was fixed
-(trust_remote_code=True), and a post-retrieval reranker handles overview query promotion.
-
-### Design Goal (Achieved)
-
-Chunks serve **two AI agent use cases simultaneously**:
-
-1. **Big picture / understanding** — "What does TdmOrders do? What classes are in base42?"
-2. **Precise code location** — "Where is PrepareDataSet? Where is REPORT_TYPE_MONTHLY_TOTALS?"
-
-### What Was Done
-
-#### 1. Pascal Reader (`shared/readers/pascal_reader.py`, ~1005 lines)
-
-Fully redesigned from 235 lines. All original drawbacks (P1-P5) are fixed:
-
-- **Context prefix on all chunks** — every chunk starts with `// Unit: <filename>` and
-  class-member chunks add `// Class: TClassName = class(TParent)`. Fixes P1.
-- **Class summary chunks** — `class_summary` node_type emits the class header + all
-  interface declarations as one chunk. Enables "What is TdmOrders?" queries.
-- **Class overview with natural-language summary** — `class_overview` node_type includes a
-  generated sentence like "TdmOrders is a Delphi class inheriting from TDataModule with
-  150 published members, 60 private members, and 30 public members."
-- **Trivial method grouping** — consecutive trivial methods (≤5 lines each, ≥3 consecutive)
-  are merged into `method_group` chunks. Collapses 500 getter/setter chunks into ~20. Fixes P2/P3.
-- **Uses clause captured** — `declUses` node_type for both interface and implementation uses. Fixes P5.
-- **Commented-out code detection** — `_is_commented_out_code()` identifies comment blocks that
-  are actually disabled code vs documentation. Suppressed inside classes (still in class_summary).
-- **Tiny declSection suppression** — small visibility sections inside classes with a class_summary
-  are not emitted as standalone chunks (content is in the class_summary already).
-- **Class name resolution** — method implementations are matched to their owning class via
-  `genericDot > identifier` pattern in the Tree-sitter AST.
-- **Metadata**: `class_name`, `unit_name`, `node_type`, `line_number`, `byte_start`, `byte_end`,
-  `file_datetime`, `file_path` on every chunk.
-- **164 tests** in `src_test/shared/readers/test_pascal_reader.py`.
-
-#### 2. T-SQL Chunker (`shared/readers/tsql_chunker.py`, 972 lines — NEW)
-
-Entirely new module replacing the broken tree-sitter SQL fallback:
-
-- **Line-based heuristic parser** for T-SQL (Microsoft SQL Server) syntax.
-- **GO batch splitting** — splits on `^GO$` batch separators.
-- **Object detection** — recognizes CREATE PROCEDURE/FUNCTION/TRIGGER/VIEW/TABLE, ALTER, DROP.
-- **Header + body splitting** — procedure signature with parameters becomes `procedure_header`,
-  body sections become `procedure_body` chunks.
-- **Dynamic SQL grouping** — consecutive `SET @Sql = @Sql + ...` lines kept together.
-- **Context prefix** — every chunk starts with `-- Procedure: [dbo].[ProcName]` and parameters.
-- **Metadata**: `object_name`, `object_type`, `parameters` on all chunks.
-- **125 tests** in `src_test/shared/readers/test_tsql_chunker.py`.
-
-#### 3. SQL Reader (`shared/readers/sql_reader.py`, ~175 lines)
-
-Updated `_fallback_split()` to call `chunk_tsql()` from the new T-SQL chunker instead of
-arbitrary `TokenTextSplitter` splitting. Tree-sitter AST path still works for ANSI SQL.
-Added `object_name`/`object_type` metadata. Dialect selection came later. See
-Technical Reference, SQL dialect. `postgresql` does not call `chunk_tsql()`.
-
-#### 4. DFM Reader (`shared/readers/dfm_reader.py`, ~460 lines)
-
-Fully rewritten from 142 lines:
-
-- **Recursive descent parser** — proper nesting-aware `object`/`end` tracking. Fixes D1.
-- **Form header chunk** — `dfm_form_header` with root object properties (no children).
-- **Small sibling grouping** — consecutive small same-type components merged into
-  `dfm_object_group` chunks. Fixes D2.
-- **Context prefix** — `// Form: TfrmMain (MainForm.dfm)` on all chunks.
-- **Collection syntax support** — `<item>` / `</item>` and `item` / `end` blocks don't
-  prematurely close parent objects.
-- **Metadata**: `class_name` (form type), `unit_name` (file stem), form info.
-- **58 tests** in `src_test/shared/readers/test_dfm_reader.py`.
-
-#### 5. Python Reader (`shared/readers/python_reader.py`)
-
-Rewritten on the Java/Kotlin chunk conventions (shared base in
-`shared/readers/_structured.py`, also used by the C#, Go and PHP readers):
-
-- **Prefix** — `# File:`, `# Module: <dotted.module>` (walks up `__init__.py`
-  packages) and `# Class: <header>` on class members.
-- **Chunks** — `class_summary` (decorators, header, first docstring paragraph,
-  class attributes, method signatures, nested classes as `class X: ...`),
-  `class_overview` for large classes, `method_declaration`, `__init__` as
-  `constructor_declaration`, assignment runs as `constant_declaration` /
-  `field_declaration`, `import_group`, module docstring as `block_comment`,
-  other top-level code as `script_body`, `method_group` for trivial methods.
-- **Metadata**: `module_name`, `unit_name`, `package_name`, `class_name`,
-  `function_name`, `decorators`.
-- **28 tests** in `src_test/shared/readers/test_python_reader.py`.
-- Details: `docs/csharp-go-php-python-chunking.md`.
-
-#### 6. Java Reader (`shared/readers/java_reader.py`, ~996 lines — NEW)
-
-Tree-sitter AST-based Java reader with full support for classes, interfaces, enums, and records:
-
-- **Leaf/container pattern** — same as Pascal/Python readers. Classes with methods recurse;
-  standalone functions are leaf nodes. Eliminates content duplication.
-- **Class overview with natural-language summary** — `class_overview` node_type includes a
-  generated sentence like "PaymentService is a Java class with 12 methods and 5 fields."
-- **Import grouping** — consecutive import statements merged into `import_group` chunks
-  instead of one chunk per import line.
-- **Annotation preservation** — annotations (`@Override`, `@Transactional`, etc.) are kept
-  with their associated declarations.
-- **Enum body handling** — methods and fields inside `enum_body_declarations` are correctly
-  extracted (not confused with enum constants).
-- **Context prefix** — `// File: <filename>` and `// Class: ClassName` on class members.
-- **Trivial method grouping** — consecutive trivial methods (≤5 lines) merged into
-  `method_group` chunks, same threshold as Pascal reader.
-- **Metadata**: `class_name`, `unit_name`, `node_type`, `line_number`, `file_path` on every chunk.
-- **87 tests** in `src_test/shared/readers/test_java_reader.py`.
-
-#### 7. JavaScript/TypeScript Reader (`shared/readers/js_reader.py`, ~750 lines — NEW)
-
-Tree-sitter AST-based reader supporting both JavaScript and TypeScript:
-
-- **Dual grammar support** — uses `javascript` grammar for `.js` files and `typescript`
-  grammar for `.ts`/`.mts`/`.cts` and the `tsx` grammar for `.tsx`; `.jsx`/`.mjs`/`.cjs` use
-  `javascript`. Language auto-detected from file extension.
-- **JavaScript patterns**: IIFE (`(function() {...})();`), namespace-object
-  (`var Foo = { method: function() {...} }`), prototype-based OOP
-  (`Foo.prototype.bar = function() {...}`), revealing module pattern.
-- **TypeScript patterns**: `interface_declaration`, `type_alias_declaration`,
-  `enum_declaration`, ES6 `export_statement` unwrapping.
-- **Export unwrapping** — `export_statement` nodes that wrap a declaration are unwrapped
-  to extract the inner declaration (class, function, interface, etc.).
-- **Trivial function grouping** — consecutive small functions merged into `function_group`
-  chunks.
-- **Context prefix** — `// File: <filename>` and `// Class: ClassName` on class members.
-- **Metadata**: `class_name`, `unit_name`, `node_type`, `line_number`, `file_path` on every chunk.
-- **94 tests** in `src_test/shared/readers/test_js_reader.py`.
-
-#### 8. Hibernate Mapping Reader (`shared/readers/hbm_reader.py`, ~477 lines — NEW)
-
-XML parser for Hibernate `.hbm.xml` mapping files:
-
-- **Entity overview chunk** — `hbm_entity_overview` node_type produces a structured
-  natural-language overview: class name, table, discriminator, ID strategy, all properties,
-  many-to-one/one-to-many/set associations.
-- **Column/property extraction** — all `<property>`, `<many-to-one>`, `<one-to-many>`,
-  `<set>`, `<bag>`, `<list>`, `<map>`, `<component>` elements are parsed.
-- **Composite ID support** — `<composite-id>` with `<key-property>` and `<key-many-to-one>`
-  elements are correctly handled.
-- **Inheritance mapping** — `<discriminator>` and `<subclass>` elements are detected.
-- **Context prefix** — `<!-- Hibernate Mapping: com.package.ClassName (filename.hbm.xml) -->`
-- **Metadata**: `class_name`, `unit_name`, `node_type`, `table_name` on every chunk.
-- **76 tests** in `src_test/shared/readers/test_hbm_reader.py`.
-
-#### 9. JasperReports Reader (`shared/readers/jrxml_reader.py`, ~325 lines — NEW)
-
-XML parser for JasperReports `.jrxml` report definition files:
-
-- **Report overview chunk** — `jrxml_report_overview` node_type with report name, page size,
-  parameters, fields, variables, groups, and data source info.
-- **Expression chunks** — `jrxml_expressions` for reports with many expressions that exceed
-  the overview chunk size limit.
-- **Parameter/field/variable extraction** — all `<parameter>`, `<field>`, and `<variable>`
-  elements with their types and expressions.
-- **Context prefix** — `<!-- JasperReport: ReportName (filename.jrxml) -->`
-- **Metadata**: `unit_name`, `node_type`, `report_name` on every chunk.
-- **63 tests** in `src_test/shared/readers/test_jrxml_reader.py`.
-
-#### 10. Post-Retrieval Reranker (`shared/reranker.py`, ~395 lines — NEW)
-
-New module that fixes BM25 saturation and dense embedding dilution for overview queries:
-
-- **Query intent detection** — `is_overview_query()` with 18 regex patterns (what is, describe,
-  explain, what classes, how does X work, form components, etc.).
-- **Over-fetch strategy** — `OVERFETCH_MULTIPLIER = 5` fetches 5x candidates for overview queries,
-  then trims after reranking. This surfaces overview chunks that raw hybrid search placed at
-  position 30-40.
-- **Target identifier extraction** — Pascal class names (T-prefixed), .pas file stems, known
-  file stems (base42, OrdersDM, etc.), SQL procedure names.
-- **Score adjustments** (overview queries only):
-  - `+0.50` for primary overview types (class_overview, class_summary, class_summary_split)
-  - `+0.25` for other overview types (dfm_form_header, procedure_header, function_header, etc.)
-  - `+0.15` for chunks matching the target file/class
-  - `-0.20` for overview chunks from non-target files (cross-file interlopers)
-  - `-0.30` for comment chunks from non-target files
-  - `-0.05` for detail types (defProc, method_group, declSection, etc.)
-- Non-overview queries pass through unchanged.
-- Integrated into `src/rag_mcp.py` and `query_test_index.py`.
-- **265 tests** in `src_test/shared/test_reranker.py`, 100% line coverage.
-
-> **Current design:** the reranker is a generic core plus per-reader rerank
-> profiles (`shared/rerank_profile.py`, `RERANK_PROFILE` in each reader). The
-> list above describes the original Delphi-only version; language and format
-> rules (T-prefixed class targets, form/report/project/mapping query domains,
-> per-language detail and import types, file-stem patterns) now live in the
-> profiles, and only the profiles of indexed languages are active.
-> `OVERFETCH_MULTIPLIER` is now 10, the primary overview bonus +0.65 and the
-> non-target overview penalty −0.40. Non-overview queries are no longer
-> always passed through: query-intent rules promote chunks that declare a
-> code-shaped identifier named in the query (`snake_case`, `camelCase`,
-> `Owner::member`), demote test files unless the query is about tests,
-> demote binding/glue layers (JNI, C API wrappers) and declaration-only
-> chunks (C/C++ headers), and in overview queries an exact class-name match
-> beats a partial one. Profiles supply `test_path_patterns`,
-> `declaration_name_patterns`, `binding_*_patterns` and
-> `is_declaration_chunk`. Full description: `docs/reranker.md`.
-
-#### 11. Embedding Model Fix
-
-- **Root cause**: `trust_remote_code=False` (LlamaIndex default) caused Jina's custom
-  `JinaBertModel` to load as generic `BertModel` with random weights. All embeddings were noise.
-- **Fix**: Added `trust_remote_code=True` to `get_embed_model()` in `shared/embedding.py`.
-- **Dependency fix**: Downgraded `transformers` 5.2.0 → 4.46.3, `huggingface-hub` 1.5.0 → 0.36.2,
-  `tokenizers` 0.22.2 → 0.20.3 for Jina compatibility.
-- **Batch sizes reduced**: DENSE 128→32, SPARSE 64→32, MAX_TOKENS 40000→16000 (working model
-  uses more VRAM).
-
-#### 12. Cross-Cutting
-
-- **[X1] Context prefix** — implemented on all readers (Pascal, SQL, DFM, Python, Java, JS/TS, HBM, JRXML).
-- **[X2] Metadata fields** — `class_name`, `unit_name`, `object_name` on all readers.
-  Used by reranker for target matching.
-- **[X3] Deduplication** — Python reader leaf/container pattern eliminates duplication.
-  Pascal reader class_summary subsumes tiny declSections. Java/JS readers use the same
-  leaf/container approach.
-
-### Evaluation Results (Round 10 — Final)
-
-| Q# | Query | Result | Top chunk |
-|----|-------|--------|-----------|
-| 1 | What is TdmOrders? | PASS | class_summary_split from OrdersDM.pas at #2 |
-| 2 | Classes in base42? | PASS | class_summary at #1 |
-| 3 | What is TfrmOrderForm? | PASS | class_overview at #2 |
-| 4 | Splash form | PASS | dfm_form_header at #1 |
-| 5 | REPORT_TYPE_MONTHLY_TOTALS | PASS | Exact match at #1 |
-| 6 | PrepareDataSet | PASS | Implementation at #1 |
-| 7 | OpenConnection | PASS | Implementation at #1, class_overview at #3 |
-| 8 | RPT_DailyExport_Items_Get | PASS | procedure_header at #2 |
-| 9 | INV_ItemPrice_GetPriceForCategory | PASS | function_header at #1 |
-| 10 | GetDeviceSerialNumber | PASS | method_group at #3 |
-| 11 | uses clause OrdersDM | PASS | declUses at #1 |
-| 12 | TClientDataSet cdsStoredProc | PASS | DFM group at #1 |
-| 13 | MainForm form components | PASS | dfm_form_header at #1 |
-| 14 | SFTP frame components | PASS | dfm_form_header at #1 |
-
-**14 PASS, 0 PARTIAL, 0 FAIL** with `HYBRID_ALPHA = 0.5`.
-
-### Test Coverage
-
-| Module | Tests | Coverage |
-|--------|-------|----------|
-| `shared/reranker.py` | 362 + 45 (`test_reranker_intent.py`) | Unit + ranking |
-| `shared/rerank_profile.py` | 22 | Profile selection and per-reader profiles |
-| `shared/readers/pascal_reader.py` | 164 | Integration + unit |
-| `shared/readers/tsql_chunker.py` | 125 | Unit |
-| `shared/readers/python_reader.py` | 28 | Integration + unit |
-| `shared/readers/csharp_reader.py` | 22 | Integration + unit |
-| `shared/readers/go_reader.py` | 19 | Integration + unit |
-| `shared/readers/php_reader.py` | 17 | Integration + unit |
-| `shared/readers/java_reader.py` | 87 | Integration + unit |
-| `shared/readers/js_reader.py` | 99 | Integration + unit |
-| `shared/readers/hbm_reader.py` | 76 | Integration + unit |
-| `shared/readers/jrxml_reader.py` | 63 | Integration + unit |
-| `shared/vram_cap.py` | 85 | 98% line coverage |
-| `config_loader.py` | 78 | Unit + integration |
-| `shared/readers/fr3_reader.py` | 74 | Integration + unit |
-| `shared/docker_utils.py` | 65 | Unit (mocked subprocess) |
-| `shared/readers/dfm_reader.py` | 58 | Integration + unit |
-| `shared/readers/dproj_reader.py` | 49 | Integration + unit |
-| `shared/qdrant_client.py` | 45 | 100% line coverage |
-| Other test files | 329 | Various |
-| `shared/validation/` (models, loader, runner, output) | 103 | Unit |
-| **Total** | **2219** | All passing |
-
-### Remaining Work
-
-- **Chunk quality metrics** — not yet implemented (diagnostic tooling, P3).
-- **TEI Intel XPU support** — Phase 2 (see `docs/features/tei-batch-saturation/tei-intel-xpu.md`).
-
----
-
-## Completed: TEI (Text Embeddings Inference) Integration
-
-HuggingFace Text Embeddings Inference (TEI) was integrated as an alternative embedding
-backend.  TEI uses Candle (Rust) inference inside a Docker container, replacing the
-Python-process PyTorch model loading.  Dense embeddings are served via HTTP; sparse
-BM25 remains local regardless.
-
-### Why TEI
-
-| Metric | PyTorch GPU | TEI GPU |
-|--------|------------|---------|
-| Embedding speed | 87.4 min | **19.4 min** (4.5x faster) |
-| Peak VRAM | 7.9 GB | **2.4 GB** (3.3x less) |
-| Validation score | 88.5% | **89.1%** |
-
-TEI produces slightly different vectors than PyTorch (Candle vs PyTorch inference engines).
-The vectors are **incompatible** — mixing them in the same collection degrades search quality.
-
-### Architecture
-
-- **`shared/embedding.py`** — `TEIEmbedding(BaseEmbedding)` class (line ~22). LlamaIndex-
-  compatible wrapper that calls the TEI HTTP endpoint.  `get_embed_model()` routes to
-  TEIEmbedding when `USE_TEI=True`, otherwise HuggingFaceEmbedding (PyTorch).
-- **`shared/docker_utils.py`** — `ensure_tei_running(cfg)` auto-manages the TEI Docker
-  container (create/start/health-check), analogous to `ensure_qdrant_running()`.
-  `_detect_tei_image()` auto-selects NVIDIA CUDA or CPU Docker image.
-- **Provenance tracking** — `shared/embedding.py` stores `embedding_provenance` in Qdrant
-  collection metadata (`"tei"` or `"pytorch"`).  On query, `check_provenance_for_query()`
-  warns if the MCP server's backend doesn't match what was used to build the index.
-  On indexing, a mismatch triggers a hard error requiring `--clear`.
-
-### Config Parameters (section 6b in `config.py`)
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `USE_TEI` | `False` | Enable TEI backend for dense embeddings |
-| `TEI_URL` | `None` | TEI server URL (auto-derived as `http://127.0.0.1:{TEI_DOCKER_PORT}` when None) |
-| `TEI_DOCKER_PORT` | `8090` | Host port for TEI Docker container |
-| `TEI_DTYPE` | `"float16"` | TEI inference dtype (float16 or float32) |
-| `TEI_GPU` | `"auto"` | GPU selection: `"auto"` (best free VRAM), `"0"`/`"1"` (specific index), `"cpu"` |
-| `TEI_DOCKER_IMAGE` | `None` | Docker image override (auto-detected from selected GPU's CC when None) |
-| `TEI_MODEL_DIR` | `None` | Model cache mount dir (auto-derived when None) |
-| `EMBED_QUERY_PREFIX` | `None` | Prefix for query text (model-specific, e.g. Nomic) |
-| `EMBED_TEXT_PREFIX` | `None` | Prefix for document text |
-
-### PyTorch Device Selection (section 6 in `config.py`)
-
-| Parameter | Default | Accepted Values |
-|-----------|---------|-----------------|
-| `INDEX_EMBED_DEVICE` | `"auto"` | `"auto"`, `"cuda"` (alias for auto), `"0"`, `"1"`, `"cuda:N"`, `"cpu"` |
-| `MCP_EMBED_DEVICE` | `"cpu"` | same as above |
-
-`"auto"` / `"cuda"` pick the GPU with the most free VRAM via nvidia-smi at startup.
-On single-GPU systems this is equivalent to `"cuda:0"`.  On multi-GPU systems it
-avoids landing on the wrong device.  Bare integer strings like `"1"` map to `"cuda:1"`.
-
-### TEI GPU vs CPU
-
-- **GPU** (default, `TEI_GPU="auto"`): picks the GPU with the most free VRAM, selects
-  the matching CUDA Docker image by compute capability.  `TEI_DTYPE="float16"`.
-  ~117 chunks/sec.  On multi-GPU systems, `"auto"` avoids the wrong GPU automatically.
-- **Specific GPU** (`TEI_GPU="1"`): pins TEI to GPU index 1; useful when you want to
-  reserve GPU 0 for other work.
-- **CPU** (`TEI_GPU="cpu"`): no GPU passthrough, uses CPU Docker image.
-  `TEI_DTYPE="float32"` (required — no fp16 HW acceleration on CPU).
-  ~2.4 chunks/sec (49x slower).  Also set `INDEX_EMBED_DEVICE="cpu"` and
-  `MCP_EMBED_DEVICE="cpu"` so sparse BM25 also runs on CPU.
-
-TEI runs on ONE GPU only — no multi-GPU model parallelism.  `TEI_GPU="auto"` is the
-recommended default: it queries nvidia-smi free VRAM at container start time and
-passes `--gpus "device=N"` to Docker, so TEI sees only the chosen GPU as device 0.
-
-TEI GPU and TEI CPU produce compatible vectors (same `"tei"` provenance family).
-
-### Docker Container Management
-
-TEI containers are auto-managed alongside Qdrant containers:
-- Container name: `tei-{model_name}` (e.g. `tei-jinaai-jina-embeddings-v2-base-code`)
-- GPU containers use `--gpus "device=N"` (specific GPU); CPU containers skip the flag
-- Health check: `GET /health` endpoint with 120s timeout
-- Model cache: mounted from `{BASE_PATH}/tei_model_cache` (persistent across restarts)
-
-### Project Config: `config_myproject`
-
-The production TEI config lives in `project-configs/config_myproject/config.py`.
-Uses the same project sources as `config_myproject` but with TEI backend on Qdrant
-port 6340 and TEI port 8090.  Contains a commented-out CPU config block that enables
-full CPU mode (TEI CPU + BM25 CPU + MCP CPU) when uncommented.
-
-### Multi-Model Benchmark Results (2026-03-20)
-
-Full benchmark report: `docs/features/tei-multimodel-benchmark/benchmark-tei-multimodel-2026-03-20.md`
-
-| Model | Backend | Score | Embed Time | Peak VRAM |
-|-------|---------|------:|----------:|----------:|
-| **Jina v2 base code** | **TEI GPU** | **89.1%** | **19.4 min** | **2.4 GB** |
-| Jina v2 base code | PyTorch GPU | 88.5% | 87.4 min | 7.9 GB |
-| BAAI/bge-m3 | TEI GPU | 84.6% | 27.3 min | 3.3 GB |
-| Qwen3-0.6B | TEI GPU | 83.3% | 37.2 min | 3.6 GB |
-| embeddinggemma-300m | TEI GPU | 82.7% | 72.9 min | 5.4 GB |
-| nomic-embed-v2-moe | TEI GPU | 80.8% | 68.3 min | 2.8 GB |
-
-Jina v2 base code via TEI remains the recommended model.  Non-Jina benchmark configs
-were cleaned up after testing.
-
----
-
-## Completed: Cross-File Chunk Pooling (TEI Batch Saturation)
-
-The indexing loop was refactored to pool chunks from multiple files before embedding,
-eliminating per-file GPU starvation and TEI padding waste.  Four phases of optimization:
-
-- **Phase 1:** Cross-file chunk pooling (accumulate chunks from multiple files before embedding)
-- **Phase 2:** Double-buffered upsert (overlap Qdrant I/O with next pool's embedding)
-- **Phase 3:** Concurrent TEI embedding (64 parallel HTTP requests via ThreadPoolExecutor)
-- **Phase 4:** Parse-ahead thread + HNSW deferral (overlap file parsing with GPU embedding)
-- **Optimization #1:** Cross-file batched Qdrant upserts (500-point bulk batches instead of per-file)
-
-Chunk histograms are branch-aware: `chunk_histogram.json` for main branch,
-`chunk_histogram_branch_<name>.json` for overlays.  The `--calculate-histogram` flag
-generates histograms without embedding or Qdrant.
-
-**Design document:** `docs/features/tei-batch-saturation/design.md`
-**Implementation report:** `docs/features/tei-batch-saturation/implementation-report.md`
-
-### Results
-
-| Metric | Baseline (per-file) | Phase 1 (pooling) | Phase 3 (concurrent) | **Phase 4 (parse-ahead + HNSW)** | vs Baseline |
-|--------|--------------------:|-------------------:|---------------------:|---------------------------------:|------------:|
-| Total indexing time | 25.0 min | 20.4 min | 15.4 min | **11.7 min** | **-53.2%** |
-| Avg GPU utilization | 43% | 38.5% | 59.0% | **68.1%** | **+58%** |
-| Median GPU utilization | ~35% | 39% | 87.0% | **89.0%** | **+154%** |
-| GPU P95 utilization | — | — | — | **98.0%** | — |
-| GPU >80% time | — | — | — | **69.5%** | — |
-| Validation score | 89.1% | 89.1% | 88.5% | **87.8%** | -1.3pp (noise) |
-
-### Architecture
-
-- **`shared/chunk_pool.py`** — `ChunkPool` class accumulates `FileEntry` objects (nodes,
-  IDs, metadata) from multiple files. `collect()` gathers all texts; `distribute_results()`
-  maps embeddings back to per-file groups after cross-file batch embedding.
-  `ChunkHistogram` collects char/token length distributions, saved to `chunk_histogram.json`
-  (main branch) or `chunk_histogram_branch_<name>.json` (overlays).
-
-- **`embed_concurrent()` in `shared/embedding.py`** — Phase 3 concurrent TEI embedding.
-  Splits chunks into mini-batches of 8, submits all via `ThreadPoolExecutor` with 64
-  workers. TEI's internal Rust scheduler receives all requests near-simultaneously and
-  forms optimal GPU work units. Includes `prep`/`submit`/`inflight` sub-phase timers.
-  Falls back to synchronous `_embed_batched()` when `TEI_CONCURRENT_REQUESTS=1`.
-
-- **`_flush_pool()` in `index_rag.py`** — double-buffered orchestration:
-  1. `_drain_pending_upsert()` — wait for previous pool's background upsert to finish
-  2. Dense embedding via `embed_concurrent()` (main thread, GPU-bound critical path)
-  3. Sparse BM25 embedding (main thread, CPU-bound)
-  4. Build upsert work items (main thread, CPU)
-  5. Submit upsert to background thread via `ThreadPoolExecutor`
-  6. Main thread returns immediately to fill next pool
-
-  Pool flushes when `EMBED_POOL_SIZE` (512) chunks or `EMBED_POOL_MAX_FILES` (150) files
-  are accumulated, or at end of input.
-
-- **Parse-ahead thread (Phase 4)** — `_parse_ahead_worker()` runs on a dedicated thread,
-  parsing files and filling the `ChunkPool` while the main thread is blocked on GPU
-  embedding. Uses a `threading.Event` (`pool_ready_event`) to signal when the pool is
-  full. The main thread calls `_flush_pool()`, then signals the parse-ahead thread to
-  resume filling the next pool. This eliminates 68.4s of inter-flush parse_file time
-  (121.6s → 53.2s) by overlapping parsing with GPU work.
-
-- **HNSW deferral (Phase 4)** — `_set_hnsw_indexing(client, collection, enabled)` disables
-  HNSW indexing at the start of a full reindex (`--clear` or first run) and re-enables it
-  at the end. During indexing, Qdrant skips the expensive HNSW graph rebuild after each
-  upsert batch, building the full graph once at the end. This reduced inter-flush gaps
-  from 201s to 85.4s (57.5% reduction). Controlled by `QDRANT_DEFER_HNSW` config flag.
-
-- **`_do_background_upsert()` in `index_rag.py`** — runs on background thread. Collects
-  ALL points from all files in the pool into one list, upserts in bulk batches of 500
-  (1-3 calls instead of 150+ per-file calls), then does manifest bookkeeping.  All log
-  messages prefixed with `[upsert-worker]`.
-
-- **`_drain_pending_upsert()`** — blocks until background upsert completes, applies
-  counter deltas (vectors_added, files_added, etc.) to main-thread state, handles
-  periodic manifest saves. Called at start of each flush and after the final flush.
-
-- **Thread safety** — at most one upsert in flight (double-buffer, not unbounded queue).
-  `_drain_pending_upsert()` ensures no concurrent writes to manifest or counters.
-  Qdrant client is thread-safe for upsert operations.
-
-- **Two-pass compatibility** — when `HYBRID_EMBED_SINGLE_PASS=False`, the pool is bypassed
-  and embedding reverts to per-file mode (no background upsert).
-
-### DRY Helpers Added to `index_rag.py`
-
-| Helper | Purpose |
-|--------|---------|
-| `_make_manifest_entry(file_info, ids, **extra)` | Builds manifest entry dict (replaced 4 sites) |
-| `_sparse_dicts_to_vectors(sparse_dicts)` | Converts sparse dicts to SparseVector objects (replaced 3 sites) |
-| `_build_qdrant_points(...)` | Builds PointStruct objects (replaced 2 sites) |
-| `_upsert_and_record(...)` | Upserts in batches of 500 + manifest record (two-pass path) |
-| `build_branch_resolver(cfg, fixed_label)` | Unified branch resolver factory (replaced 2 sites) |
-| `_do_background_upsert(work_items)` | Background thread: cross-file bulk upsert + counter deltas |
-| `_drain_pending_upsert()` | Wait for background upsert + apply counters |
-| `_parse_ahead_worker()` | Parse-ahead thread: fills ChunkPool while main thread embeds |
-| `_set_hnsw_indexing(client, collection, enabled)` | Enable/disable HNSW indexing for deferral |
-
-### Config Parameters
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `EMBED_POOL_SIZE` | 512 | Max chunks before pool flush. Set 0 to disable pooling. |
-| `EMBED_POOL_MAX_FILES` | 150 | Max files before pool flush. Raised from 50→150 in Phase 2 to eliminate GPU stalls in small-file regions. |
-| `TEI_MAX_BATCH_TOKENS` | None | TEI `--max-batch-tokens` (auto-derived when None). |
-| `TEI_TOKENIZATION_WORKERS` | None | TEI `--tokenization-workers` (auto-detected when None). |
-| `TEI_CONCURRENT_REQUESTS` | 16 | Concurrent HTTP requests to TEI (was 64). Set 1 for synchronous fallback. Transient errors (dropped connection, 429/502/503/504) are retried with backoff. |
-| `QDRANT_DEFER_HNSW` | `True` | Disable HNSW during full reindex, rebuild once at end. Only applies with `--clear` or first run. |
-
-### Test Coverage Update
-
-| Module | Tests | Coverage |
-|--------|-------|----------|
-| `shared/chunk_pool.py` | 70 | Unit |
-| `shared/embedding.py` (TruncationStats) | 24 | Unit |
-| `qdrant/vector_store.py` | 16 | Unit (BM25 CPU) |
-| `shared/docker_utils.py` | 65 | Unit (22 fixed + 2 new) |
-| `shared/validation/` (models, loader, runner, output) | 103 | Unit |
-| `test_double_buffer.py` | 39 | Unit (cross-file batch upsert) |
-| **Total project** | **2242** | All passing |
 
 ---
 
@@ -1197,26 +702,6 @@ these for score adjustments.
 extensions are active (`rerank_profiles_for_config`; override with
 `RERANK_PROFILES` in the config).
 
-### Evaluation Harness: query_test_index.py
-
-`query_test_index.py` is the evaluation tool that produced the 14/14 PASS results.
-It connects to the Qdrant index, runs 14 predefined queries, and prints results with
-scores, node types, and metadata. Supports `--alpha` CLI argument to test different
-hybrid alpha values. Uses the reranker module.
-
-Usage:
-```bash
-python query_test_index.py              # Default alpha from config
-python query_test_index.py --alpha 0.5  # Override alpha
-```
-
-### test_sources/ Directory
-
-Contains 23 curated test files (11 .pas, 1 .dpr, 6 .sql, 4 .dfm, 1 .dproj) used for
-evaluation during the chunking strategy overhaul. These produce 7,734 vectors. The files
-exercise all major code patterns (large classes, many methods, T-SQL procedures, DFM forms).
-Use `SOURCE_DIRS = [{"path": "test_sources", ...}]` in `config.py` for test indexing.
-
 ### Dynamic VRAM Cap: shared/vram_cap.py
 
 Computes the maximum safe sequence length for the embedding model based on GPU VRAM.
@@ -1247,30 +732,21 @@ Test cases are pure YAML — no Python code in test definitions. Each test speci
 a query, expected criteria (node_types, file_pattern, text_pattern, class_name_pattern,
 max_position, partial_position, multi_file), difficulty, and aspect.
 
-**Existing test suites:**
-
-| Config | Tests | Categories | Description |
-|--------|------:|:----------:|-------------|
-| `config_myproject` | 78 | 14 | Delphi/SQL/DFM codebase (original) |
-| `config_myproject` | 78 | 14 | Same tests, PyTorch backend |
-| `config_another_project` | 30 | 10 | Java/HBM/JRXML webapp |
-
 **YAML schema:** See `docs/validation/validation-tests-guide.md` for the full authoring guide.
 
 ### Validation Framework Architecture
 
-The monolithic `validate_rag.py` (formerly 1927 lines) was refactored into a modular
-`shared/validation/` package:
+`validate_rag.py` is a thin CLI over the `shared/validation/` package:
 
-| Module | Lines | Purpose |
-|--------|------:|---------|
-| `shared/validation/models.py` | 87 | `PassCriteria`, `TestCase`, `TestResult` dataclasses |
-| `shared/validation/loader.py` | 129 | YAML loading via `load_test_cases(config_name)` |
-| `shared/validation/runner.py` | 388 | `setup()`, `run_query()`, `evaluate_test()` + helpers |
-| `shared/validation/output.py` | 289 | `print_results()`, `output_json()`, `get_categories()` |
-| `validate_rag.py` | 202 | Thin CLI entry point (`--config` required) |
+| Module | Purpose |
+|--------|---------|
+| `shared/validation/models.py` | `PassCriteria`, `TestCase`, `TestResult` dataclasses |
+| `shared/validation/loader.py` | YAML loading via `load_test_cases(config_name)` |
+| `shared/validation/runner.py` | `setup()`, `run_query()`, `evaluate_test()` + helpers |
+| `shared/validation/output.py` | `print_results()`, `output_json()`, `get_categories()` |
+| `validate_rag.py` | Thin CLI entry point (`--config` required) |
 
-**103 unit tests** in `src_test/shared/validation/` (models, loader, runner, output).
+Its tests are in `src_test/shared/validation/`.
 
 ### Automated Test Runner: validate_rag.py
 

@@ -17,8 +17,6 @@ Tests cover:
     - extra_info forwarding
 """
 
-from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 

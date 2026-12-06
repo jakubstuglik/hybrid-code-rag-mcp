@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from llama_index.core.schema import TextNode
 
-from shared.log import log, log_raw
+from shared.log import log, log_raw, log_debug
 from shared.readers import get_reader
 from shared.readers.ui_reader import configure_ui_chunk_context
 from shared.symbol_policy import configure_symbol_policy
@@ -98,8 +98,8 @@ def load_all_sources(cfg: Any = None) -> Tuple[List[TextNode], Dict[str, dict]]:
                     "mtime": int(f.stat().st_mtime),
                     "hash": compute_file_hash(f),
                 }
-            except Exception:
-                pass
+            except Exception:  # noqa: BLE001  # best-effort: could not stat a source file; skipping it
+                log_debug("could not stat a source file; skipping it", exc_info=True)
 
         log(f"      Created {len(dir_nodes)} nodes")
         all_nodes.extend(dir_nodes)

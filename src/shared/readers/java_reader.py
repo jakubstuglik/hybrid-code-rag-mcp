@@ -715,7 +715,7 @@ class JavaFileReader(BaseFileReader):
         documents: List[Document] = []
         try:
             content, content_bytes = read_file_with_encoding_and_bytes(file)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # a bad file must not abort indexing of the others
             log_warn(f"Failed to read {file}: {e}")
             return []
 
@@ -728,7 +728,7 @@ class JavaFileReader(BaseFileReader):
 
         try:
             tree = _parser.parse(content_bytes)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # a bad file must not abort indexing of the others
             log_warn(f"Tree-sitter Java parse failed for {file}: {e}")
             documents.append(
                 Document(

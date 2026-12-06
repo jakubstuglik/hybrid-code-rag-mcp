@@ -41,7 +41,7 @@ from typing import Any, Callable, List, Optional
 from llama_index.core.bridge.pydantic import PrivateAttr
 
 from shared.embedding import TEIEmbedding, _embed_batched
-from shared.log import log
+from shared.log import log, log_debug
 
 # Measured on CPU (jina-embeddings-v2-base-code): one chunk per call is
 # ~2x faster than padded batches of 4-16, and half the logical cores beats
@@ -58,8 +58,8 @@ def _preload_cuda_dlls() -> None:
         preload = getattr(ort, "preload_dlls", None)
         if callable(preload):
             preload()
-    except Exception:  # noqa: BLE001 - best effort; provider check below decides
-        pass
+    except Exception:  # noqa: BLE001  # best effort; provider check below decides
+        log_debug("CUDA DLL preload failed", exc_info=True)
 
 
 def _active_providers(model: Any) -> List[str]:
@@ -70,7 +70,8 @@ def _active_providers(model: Any) -> List[str]:
     if callable(get):
         try:
             return list(get())
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001  # best-effort: could not list active ONNX providers
+            log_debug("could not list active ONNX providers", exc_info=True)
             return []
     return []
 

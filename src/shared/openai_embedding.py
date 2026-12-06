@@ -32,7 +32,7 @@ from shared.embedding import (
     TEIEmbedding,
     _is_transient_tei_error,
 )
-from shared.log import log_warn
+from shared.log import log_warn, log_debug
 
 
 class OpenAICompatEmbedding(TEIEmbedding):
@@ -120,7 +120,7 @@ class OpenAICompatEmbedding(TEIEmbedding):
         while True:
             try:
                 return self._request_once(path, body, url)
-            except Exception as exc:  # noqa: BLE001 - classified below
+            except Exception as exc:  # classified below
                 if attempt >= self._retries or not _is_transient_tei_error(
                     exc, TEI_TRANSIENT_HTTP
                 ):
@@ -164,7 +164,8 @@ class OpenAICompatEmbedding(TEIEmbedding):
                 with urllib.request.urlopen(req, timeout=5) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                 name = pick(data) if isinstance(data, dict) else None
-            except Exception:  # noqa: BLE001 - informational only
+            except Exception:  # noqa: BLE001  # informational only
+                log_debug("served-model lookup failed", exc_info=True)
                 continue
             if name:
                 return str(name)

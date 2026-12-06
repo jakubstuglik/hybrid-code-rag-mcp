@@ -26,11 +26,11 @@ python -m pytest src_test/shared/readers -q       # reader tests only
 python -m pytest src_test/test_config_loader.py   # one module
 python -m pytest src_test/ --cov --cov-report=term-missing
 
-ruff check src/shared/readers/kotlin_reader.py    # lint the files you changed
+ruff check .                                      # same as CI; must pass
 black src/shared/readers/kotlin_reader.py         # format the files you changed
 ```
 
-The codebase is not yet lint-clean as a whole (`ruff check .` reports existing findings), so please keep the files you touch clean rather than reformatting unrelated code.
+`ruff check .` uses the rules in `[tool.ruff]` in `pyproject.toml`, with no per-file ignores: fix a finding rather than ignoring it. A deliberate exception carries a line-level `# noqa: <code>  # <why>`; an unused `# noqa` fails the build. Please keep the files you touch clean rather than reformatting unrelated code.
 
 If you change chunking, also rebuild an index of a codebase you know and run its retrieval validation suite (`python src/validate_rag.py --config <name>`, see [docs/validation/validation-tests-guide.md](docs/validation/validation-tests-guide.md)) before and after the change. Retrieval quality is the real acceptance test for reader changes.
 
@@ -193,6 +193,6 @@ Add a row to the table in `README.md` (extensions and how they are parsed), and 
 ## Pull requests
 
 - Keep changes focused, with tests.
-- Run `python -m pytest`, `python -m pytest -q tests` and `ruff check` on the files you changed before opening the PR.
+- Run `python -m pytest`, `python -m pytest -q tests` and `ruff check .` before opening the PR.
 - Do not commit project configs, indexes, logs or model caches (they are git-ignored).
 - Describe the retrieval impact if you changed chunking or ranking.

@@ -29,7 +29,7 @@ import threading
 from dataclasses import dataclass
 from typing import Any, List, Optional, Sequence, Tuple
 
-from shared.log import log, log_warn
+from shared.log import log, log_warn, log_debug
 
 _DEFAULT_POOL = 32
 _DEFAULT_WEIGHT = 0.5
@@ -193,7 +193,8 @@ def _chunk_text(node: Any) -> str:
         return ""
     try:
         value = get_content()
-    except Exception:  # noqa: BLE001 — a chunk that cannot be read is empty text
+    except Exception:  # noqa: BLE001  # a chunk that cannot be read is empty text
+        log_debug("could not get node content for the cross-encoder", exc_info=True)
         return ""
     return value if isinstance(value, str) else ""
 
@@ -212,7 +213,7 @@ def _load_cross_encoder(model_name: str, device: str) -> Tuple[Any, str]:
     if device == "cuda":
         try:
             model = _construct_cross_encoder(model_name, "cuda")
-        except Exception as exc:  # noqa: BLE001 — any provider failure falls back to CPU
+        except Exception as exc:  # noqa: BLE001  # any provider failure falls back to CPU
             log_warn(
                 f"CUDAExecutionProvider unavailable for cross-encoder ({exc}); "
                 "falling back to CPU"

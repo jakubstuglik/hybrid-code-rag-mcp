@@ -66,7 +66,7 @@ async def _client(url: str, tool: str, queries: list[str], n: int, offset: int,
                     if getattr(res, "isError", False):
                         errors.append(str(res.content)[:200])
                         continue
-                except Exception as exc:  # noqa: BLE001 - counted and reported
+                except Exception as exc:  # noqa: BLE001  # counted and reported
                     errors.append(f"{type(exc).__name__}: {exc}"[:200])
                     continue
                 latencies.append(time.perf_counter() - t0)

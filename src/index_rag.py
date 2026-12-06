@@ -4,6 +4,20 @@ Main entry point for RAG indexer.
 
 import os
 import sys
+import gc
+import json
+import queue
+import shutil
+import threading
+import uuid
+import time
+from datetime import datetime
+from pathlib import Path
+from contextlib import contextmanager
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+import argparse
+from typing import Callable, Any
+from dataclasses import dataclass
 
 # Ensure the project root (for `import config`) and src/ (for `import shared`,
 # `import config_loader`, etc.) are on sys.path when this script is invoked
@@ -13,32 +27,18 @@ _root = os.path.dirname(_here)
 for _p in (_root, _here):
     if _p not in sys.path:
         sys.path.insert(0, _p)
-import gc
-import json
-import queue
-import shutil
-import subprocess
-import threading
-import uuid
-import time
-from datetime import datetime
-from pathlib import Path
-from contextlib import contextmanager
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 
 os.environ["TORCHVISION_DISABLE_META_REGISTRATIONS"] = "1"
 
-import argparse
 
-import config_loader
-from config_loader import resolve_source_entries
-from shared.log import log, log_raw, log_error, log_warn
-from shared.version import __version__ as HCR_VERSION
-from shared.embedding import (
+import config_loader  # noqa: E402  # needs sys.path and env var set above
+from config_loader import resolve_source_entries  # noqa: E402  # needs sys.path and env var set above
+from shared.log import log, log_raw, log_error, log_warn, log_debug  # noqa: E402  # needs sys.path and env var set above
+from shared.version import __version__ as HCR_VERSION  # noqa: E402  # needs sys.path and env var set above
+from shared.embedding import (  # noqa: E402  # needs sys.path and env var set above
     get_embed_model,
     get_embed_backend_family,
     check_provenance_for_indexing,
-    check_provenance_for_query,
     set_collection_provenance,
     embed_dense_batch,
     embed_sparse_batch,
@@ -50,8 +50,7 @@ from shared.embedding import (
     validate_device_config,
     uses_tei_container,
 )
-from shared.indexing import load_all_sources
-from shared.manifest import (
+from shared.manifest import (  # noqa: E402  # needs sys.path and env var set above
     compute_file_hash,
     filter_out_gitignored,
     find_source_files,
@@ -59,26 +58,26 @@ from shared.manifest import (
     resolve_key_to_disk_path,
     validate_source_dirs,
 )
-from shared.qdrant_client import get_qdrant_client, get_qdrant_url
-from shared.upsert_batching import DEFAULT_MAX_UPSERT_BYTES, upsert_in_batches
-from shared.docker_utils import ensure_qdrant_running, ensure_tei_running
-from shared.hybrid_embed import (
+from shared.qdrant_client import get_qdrant_client, get_qdrant_url  # noqa: E402  # needs sys.path and env var set above
+from shared.upsert_batching import DEFAULT_MAX_UPSERT_BYTES, upsert_in_batches  # noqa: E402  # needs sys.path and env var set above
+from shared.docker_utils import ensure_qdrant_running, ensure_tei_running  # noqa: E402  # needs sys.path and env var set above
+from shared.hybrid_embed import (  # noqa: E402  # needs sys.path and env var set above
     get_sqlite_path,
     init_sqlite_db,
     save_dense_vectors_sqlite,
     read_dense_vectors_sqlite,
     cleanup_sqlite,
 )
-from shared.chunk_pool import ChunkPool, ChunkHistogram
-from shared.readers.ui_reader import configure_ui_chunk_context  # noqa: E402
-from shared.symbol_policy import configure_symbol_policy  # noqa: E402
-from shared.manifest_saver import (  # noqa: E402
+from shared.chunk_pool import ChunkPool, ChunkHistogram  # noqa: E402  # needs sys.path and env var set above
+from shared.readers.ui_reader import configure_ui_chunk_context  # noqa: E402  # needs sys.path and env var set above
+from shared.symbol_policy import configure_symbol_policy  # noqa: E402  # needs sys.path and env var set above
+from shared.manifest_saver import (  # noqa: E402  # needs sys.path and env var set above
     ManifestSaver,
     manifest_save_interval,
     read_json_file,
     write_manifest_file,
 )
-from shared.pending_points import (  # noqa: E402
+from shared.pending_points import (  # noqa: E402  # needs sys.path and env var set above
     JOURNAL_SUFFIX,
     PendingJournal,
     PendingRecoveryError,
@@ -87,13 +86,11 @@ from shared.pending_points import (  # noqa: E402
     remove_journal,
     unresolved_keys,
 )
-from shared.sql_dialect import (
+from shared.sql_dialect import (  # noqa: E402  # needs sys.path and env var set above
     manifest_dialect_fields,
     sql_dialect_changed,
     sql_dialect_for_file,
 )
-from typing import Callable, Any
-from dataclasses import dataclass, field
 
 # Sentinel for build_branch_resolver() default arg (distinguish "not passed" from None)
 _SENTINEL: Any = object()
@@ -433,7 +430,8 @@ def get_current_file_states():
             }
             state.update(sql_dialect_for_file(source_dir, f.name))
             return path_key, state
-        except Exception:
+        except Exception:  # noqa: BLE001  # a file that cannot be read or hashed is skipped
+            log_debug("could not hash or stat a file; skipping it", exc_info=True)
             return None
 
     for source_dir in resolve_source_entries(config):
@@ -639,7 +637,7 @@ def ensure_file_path_payload_index(client=None) -> None:
             field_schema=models.PayloadSchemaType.KEYWORD,
         )
         log("Qdrant payload index on 'file_path' field ensured")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001  # index may already exist; other failures are reported only
         if "already exists" not in str(exc).lower():
             log_warn(f"Could not create 'file_path' payload index: {exc}")
 
@@ -721,7 +719,7 @@ def _publish_index_state(reason: str, *, ensure_provenance: bool = False) -> Non
             ),
         )
         log(f"[INDEX STATE] published ({reason}): {stats.summary()}")
-    except Exception as exc:  # noqa: BLE001 - publishing must not fail indexing
+    except Exception as exc:  # noqa: BLE001  # publishing must not fail indexing
         log_warn(f"[INDEX STATE] could not publish index state ({reason}): {exc}")
 
 
@@ -970,7 +968,6 @@ def determine_actions(
         get_branch_head,
         validate_git_repo,
     )
-    from shared.manifest import _get_canonical_prefix
     from shared.manifest import make_repo_key, migrate_repo_commits
 
     actions: dict[str, list] = {"add": [], "modify": [], "delete": []}
@@ -1217,7 +1214,7 @@ def _update_source_snapshots(manifest: dict) -> None:
 
     try:
         manifest["source_snapshots"] = build_source_snapshots(manifest, config)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001  # source snapshots are optional metadata
         log_warn(f"Could not update source_snapshots: {exc}")
 
 
@@ -1450,7 +1447,7 @@ def ensure_branch_payload_index() -> None:
             field_schema=models.PayloadSchemaType.KEYWORD,
         )
         log("Qdrant payload index on 'branch' field ensured")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001  # index may already exist; other failures are reported only
         # Index may already exist — that's fine
         if "already exists" not in str(exc).lower():
             log_warn(f"Could not create branch payload index: {exc}")
@@ -1466,7 +1463,7 @@ def _write_new_collection_provenance(client, embed_model, dim: int) -> None:
         prov = index_meta.build_provenance(config, embed_model, layout, backend_family=family)
         size = index_meta.write_provenance(client, config.COLLECTION_NAME, prov)
         log(f"Stored embedding provenance: {prov.get('model_name')} ({size} bytes)")
-    except Exception as exc:  # noqa: BLE001 - keep the old minimal record
+    except Exception as exc:  # noqa: BLE001  # keep the old minimal record
         log_warn(f"Full provenance not stored ({exc}); storing backend family only")
         set_collection_provenance(client, config.COLLECTION_NAME, family, dim)
 
@@ -1489,7 +1486,7 @@ def ensure_symbol_payload_index(client=None) -> None:
                 field_schema=models.PayloadSchemaType.KEYWORD,
             )
             log(f"Qdrant payload index on '{field}' field ensured")
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  # index may already exist; other failures are reported only
             if "already exists" not in str(exc).lower():
                 log_warn(f"Could not create '{field}' payload index: {exc}")
 
@@ -1666,8 +1663,8 @@ def _stamp_overlay_manifest(
         from shared.index_state import utc_iso_now
 
         branch_manifest["indexed_at"] = utc_iso_now()
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001  # the timestamp is optional metadata
+        log_warn(f"Could not stamp indexed_at on the overlay manifest: {exc}")
 
 
 def _overlay_unchanged_since_last_run(label: str, signature: str) -> bool:
@@ -1698,7 +1695,7 @@ def _overlay_unchanged_since_last_run(label: str, signature: str) -> bool:
             ),
             exact=False,
         ).count
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001  # a failed count is reported and treated as not indexed
         log_warn(f"Could not count Qdrant vectors for {label}: {exc}")
         return False
     return count > 0
@@ -1811,10 +1808,7 @@ def run_branch_overlay_indexing() -> None:
                 if "." in p and ("." + p.rsplit(".", 1)[-1]).lower() in valid_exts
             ]
 
-            # ── Check diff threshold ──
-            threshold = group.get("diff_threshold", 0.5)
-            # Rough estimate: count total files in git prefixes
-            # If change ratio exceeds threshold, warn (but don't block)
+            # ── Warn on very large overlays ──
             total_changes = len(add_modify_git_paths) + len(deleted_git_paths)
             if total_changes > 5000:
                 log_warn(
@@ -1921,7 +1915,7 @@ def run_branch_overlay_indexing() -> None:
 
                     try:
                         hash_val = compute_file_hash(full_path)
-                    except Exception:
+                    except Exception:  # noqa: BLE001  # per-file loop: a file that cannot be hashed is skipped
                         log_warn(f"{label} Cannot hash: {full_path}")
                         continue
 
@@ -1979,7 +1973,7 @@ def run_branch_overlay_indexing() -> None:
                                 exact=False,
                             )
                             qdrant_branch_count = chk_result.count
-                        except Exception as _exc:
+                        except Exception as _exc:  # noqa: BLE001  # count failure assumes the branch is up to date
                             log_warn(
                                 f"{label} Could not count Qdrant vectors for "
                                 f"{feature_branch}: {_exc}. Assuming up to date."
@@ -2061,7 +2055,7 @@ def run_branch_overlay_indexing() -> None:
                                 ),
                                 timeout=delete_timeout,
                             )
-                        except Exception as exc:
+                        except Exception as exc:  # noqa: BLE001  # failed vector delete is reported and does not abort the run
                             log_warn(
                                 f"{label} Failed to delete vectors for "
                                 f"{len(chunk)} files on {feature_branch}: {exc}"
@@ -2130,7 +2124,8 @@ def _main_branch_labels() -> set[str]:
         from config_loader import get_repo_groups
 
         return {g["main_branch"] for g in get_repo_groups(config) if g.get("main_branch")}
-    except Exception:  # noqa: BLE001 - no git repos configured or bad config
+    except Exception as exc:  # noqa: BLE001  # a bad config is reported and treated as "no main branches"
+        log_warn(f"Could not resolve main branch labels: {exc}")
         return set()
 
 
@@ -2147,7 +2142,6 @@ def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
     The log prefix comes from the manifest ``kind`` (inferred for old manifests).
     """
     from qdrant_client import models
-    from shared.git_ops import sanitize_branch_name
     from shared.overlay import overlay_histogram_path, overlay_kind_from_manifest
 
     index_path = Path(config.get_index_path()).resolve()
@@ -2158,7 +2152,8 @@ def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
         try:
             with open(manifest_file, "r", encoding="utf-8") as f:
                 branch_data = json.load(f)
-        except Exception:
+        except (OSError, ValueError) as err:
+            log_warn(f"Skipping unreadable branch manifest {manifest_file}: {err}")
             continue
 
         branch_name = branch_data.get("branch", "")
@@ -2205,7 +2200,7 @@ def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
                         ),
                     )
                 log(f"{label} Deleted {len(all_ids)} vectors for {branch_name}")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001  # failed vector delete keeps the manifest so the next run retries
                 log_warn(
                     f"{label} Failed to delete vectors for {branch_name}: {exc}. "
                     f"Keeping its manifest; the next run retries."
@@ -2216,7 +2211,7 @@ def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
         try:
             manifest_file.unlink()
             log(f"{label} Deleted manifest for {branch_name}")
-        except Exception as exc:
+        except OSError as exc:
             log_warn(f"{label} Failed to delete manifest: {exc}")
         remove_journal(journal_path_for(manifest_file))
 
@@ -2225,7 +2220,7 @@ def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
             try:
                 histogram_file.unlink()
                 log(f"{label} Deleted chunk histogram for {branch_name}")
-            except Exception as exc:
+            except OSError as exc:
                 log_warn(f"{label} Failed to delete chunk histogram for {branch_name}: {exc}")
 
 
@@ -2601,7 +2596,7 @@ def _upsert_and_record(
             log(f"  Added {len(points)} {verbose_label}vectors for {file_key}")
             manifest["files"][file_key] = _make_manifest_entry(file_info, ids)
             return True, len(points)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # per-file upsert failure is reported and counted as an error
             log_error(f"Adding {file_key}: {e}")
             return False, 0
 
@@ -2650,7 +2645,7 @@ def perform_refresh_qdrant(
             try:
                 saver.save_now(manifest)
                 log_warn("[MANIFEST] run failed; progress saved for resume")
-            except Exception as exc:  # noqa: BLE001 - keep the original error
+            except Exception as exc:  # noqa: BLE001  # keep the original error
                 log_error(f"[MANIFEST] could not save manifest after failure: {exc}")
         raise
     finally:
@@ -2718,7 +2713,7 @@ def _perform_refresh_qdrant_impl(
     try:
         client.get_collections()
         log(f"Qdrant connected: {qdrant_url}")
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001  # unreachable Qdrant is reported and the run ends without errors counted
         log_error(f"Cannot reach Qdrant at {qdrant_url} - {exc}")
         log_error("Start Qdrant first: scripts\\start_qdrant.bat <config_name>")
         return {"reached_end": False, "errors": 0}
@@ -2857,7 +2852,7 @@ def _perform_refresh_qdrant_impl(
             journal.record((k, None) for k in chunk)
             try:
                 _delete_vectors_for_files(chunk)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001  # per-chunk delete failure is reported and counted as errored files
                 total_files_errored += len(chunk)
                 log_error(
                     f"Deleting vectors for {len(chunk)} files "
@@ -2911,7 +2906,7 @@ def _perform_refresh_qdrant_impl(
                 f"HNSW indexing deferred (indexing_threshold={_HNSW_DEFER_THRESHOLD:,}) "
                 f"for bulk ingest of {total_files:,} files"
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  # deferring HNSW indexing is an optimisation only
             log_warn(f"Could not defer HNSW indexing: {exc}")
 
     # ── Cross-file chunk pooling ─────────────────────────────────
@@ -3355,7 +3350,7 @@ def _perform_refresh_qdrant_impl(
                     warn=lambda m: log_warn(f"[upsert-worker] {m}"),
                 )
                 total_upserted = len(all_points)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001  # bulk upsert failure marks every file as errored
                 log_error(
                     f"[upsert-worker] Bulk upsert failed "
                     f"({len(all_points)} points, {len(work_items)} files): {e}"
@@ -3434,7 +3429,8 @@ def _perform_refresh_qdrant_impl(
                     is_empty_file = True
                 else:
                     is_no_content = True
-            except Exception:
+            except OSError:
+                log_debug("could not stat a file while classifying skipped files", exc_info=True)
                 is_no_content = True
         else:
             ids = [_make_id(file_key, i) for i in range(len(nodes))]
@@ -3504,7 +3500,7 @@ def _perform_refresh_qdrant_impl(
                         # Oldest future first → same order as sequential path
                         parsed = pending.popleft().result()
                         _parse_queue.put(parsed)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  # parser thread hands the error to the main thread
             _parser_error.append(exc)
         finally:
             _parse_queue.put(None)  # sentinel: no more files
@@ -3545,7 +3541,7 @@ def _perform_refresh_qdrant_impl(
                 old_ids = manifest["files"][file_key].get("vector_ids", [])
                 _delete_vectors_for_files([file_key])
                 total_vectors_deleted += len(old_ids)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001  # per-file loop: the file is skipped and retried on the next refresh
                 log_error(
                     f"Deleting old vectors for {file_key}: {e}; skipping the file, "
                     f"it is retried on the next refresh"
@@ -3828,7 +3824,7 @@ def _perform_refresh_qdrant_impl(
                 f"HNSW indexing restored (indexing_threshold={_HNSW_RESTORE_THRESHOLD:,}) "
                 f"— background optimizer will build indexes"
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001  # restoring the indexing threshold is best-effort and reported
             log_warn(
                 f"Could not restore HNSW indexing threshold: {exc}. "
                 f"Manually set indexing_threshold={_HNSW_RESTORE_THRESHOLD} "
@@ -3848,7 +3844,7 @@ def _perform_refresh_qdrant_impl(
                 branch=branch_label or "",
             )
             log(f"Chunk histogram saved to {hist_path}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # histogram persistence is best-effort
             log_warn(f"Failed to save chunk histogram: {e}")
         histogram.log_summary()
 
@@ -3904,7 +3900,8 @@ def _print_refresh_summary(
         collection_info = client.get_collection(collection_name=config.COLLECTION_NAME)
         final_points = collection_info.points_count
         collection_status = str(collection_info.status)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001  # summary stats are cosmetic; falls back to placeholders
+        log_warn(f"Could not read final collection stats: {exc}")
         final_points = "?"
         collection_status = "unknown"
 
@@ -4121,12 +4118,6 @@ if _ui_chunk_context:
 
 def run_dry_run():
     """Run in dry-run mode: compute file actions without embedding."""
-    from config_loader import get_repo_groups, resolve_source_entries
-    from shared.manifest import (
-        compute_file_hash,
-        is_excluded,
-        normalize_file_key,
-    )
 
     log("[DRY-RUN] Computing file actions without embedding...")
     log_raw()
@@ -4230,7 +4221,7 @@ def run_calculate_histogram():
             if nodes:
                 histogram.add_char_lengths([len(node.text) for node in nodes])
                 histogram.increment_files()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # per-file loop: chunking errors are counted and the first few reported
             errored += 1
             if errored <= 5:
                 log_warn(f"[HISTOGRAM] Failed to chunk {file_key}: {e}")
@@ -4334,8 +4325,8 @@ def run_calculate_histogram():
                                     [len(node.text) for node in nodes]
                                 )
                                 branch_histogram.increment_files()
-                        except Exception:
-                            pass
+                        except Exception:  # noqa: BLE001  # histogram statistics are best-effort
+                            log_debug("could not load nodes for the chunk histogram", exc_info=True)
 
                     if branch_histogram.total_chunks > 0:
                         bh_path = branch_histogram.save(
@@ -4370,7 +4361,7 @@ if args.dry_run:
 # directory) take an exclusive per-index lock (see shared.index_write_lock).
 # This process is the sole owner of that lock: it holds it until exit.
 # --dry-run, --help and --version never reach here.
-from shared.index_write_lock import EXIT_LOCKED, IndexLocked, acquire_write_lock
+from shared.index_write_lock import EXIT_LOCKED, IndexLocked, acquire_write_lock  # noqa: E402  # lock code is imported only on the write path, below the read-only exits
 
 _index_lock = None
 try:
@@ -4426,7 +4417,7 @@ if args.clear:
     try:
         client.delete_collection(collection_name=config.COLLECTION_NAME)
         log(f"Deleted collection '{config.COLLECTION_NAME}'")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  # the collection may not exist
         log_warn(f"Collection may not exist: {e}")
 
     manifest_path = get_manifest_path()
@@ -4499,8 +4490,8 @@ if args.collect_perf_stats:
                 _gpus = _detect_available_gpus()
                 if _gpus:
                     _monitor_gpu = _pick_best_gpu(_gpus)["index"]
-            except Exception:
-                pass
+            except Exception as read_err:  # noqa: BLE001  # best-effort: GPU auto-detection failed; keeping the configured GPU
+                log_warn(f"GPU auto-detection failed ({read_err}); keeping the configured GPU")
         else:
             try:
                 _monitor_gpu = int(_tei_gpu)
@@ -4515,8 +4506,8 @@ if args.collect_perf_stats:
                 _gpus = _detect_available_gpus()
                 if _gpus:
                     _monitor_gpu = _pick_best_gpu(_gpus)["index"]
-            except Exception:
-                pass
+            except Exception as read_err:  # noqa: BLE001  # best-effort: GPU auto-detection failed; keeping the configured GPU
+                log_warn(f"GPU auto-detection failed ({read_err}); keeping the configured GPU")
         elif _dev.startswith("cuda:"):
             try:
                 _monitor_gpu = int(_dev.split(":")[1])

@@ -18,7 +18,6 @@ Tests cover:
 
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import List
 
 import pytest
 
@@ -29,12 +28,9 @@ from shared.readers.dproj_reader import (
     _extract_condition_config_name,
     _format_ref_line,
     DPROJFileReader,
-    MIN_CHUNK_SIZE,
     REFS_PER_GROUP,
     _NS,
-    _NSP,
 )
-from llama_index.core import Document
 
 
 # Path to real sample files
@@ -257,11 +253,11 @@ class TestDPROJReaderUnit:
     def test_build_config_chunk(self, tmp_path):
         """Build config with DCC_Define should produce a config chunk."""
         config_pg = (
-            f"  <PropertyGroup Condition=\"'$(Config)'=='Release' or '$(Cfg_1)'!=''\">\n"
-            f"    <Cfg_1>true</Cfg_1>\n"
-            f"    <DCC_Define>RELEASE;$(DCC_Define)</DCC_Define>\n"
-            f"    <DCC_DcuOutput>_dcu</DCC_DcuOutput>\n"
-            f"  </PropertyGroup>\n"
+            "  <PropertyGroup Condition=\"'$(Config)'=='Release' or '$(Cfg_1)'!=''\">\n"
+            "    <Cfg_1>true</Cfg_1>\n"
+            "    <DCC_Define>RELEASE;$(DCC_Define)</DCC_Define>\n"
+            "    <DCC_DcuOutput>_dcu</DCC_DcuOutput>\n"
+            "  </PropertyGroup>\n"
         )
         # Need to add xmlns to the PropertyGroup for it to be found
         # Actually the namespace comes from the root Project element
@@ -307,10 +303,10 @@ class TestDPROJReaderUnit:
     def test_unit_group_with_form_mapping(self, tmp_path):
         """DCCReference with Form child should show form mapping."""
         refs = (
-            f'      <DCCReference Include="MainForm.pas">\n'
-            f"        <Form>frmMain</Form>\n"
-            f"      </DCCReference>\n"
-            f'      <DCCReference Include="Utils.pas"/>\n'
+            '      <DCCReference Include="MainForm.pas">\n'
+            "        <Form>frmMain</Form>\n"
+            "      </DCCReference>\n"
+            '      <DCCReference Include="Utils.pas"/>\n'
         )
         ig = f"  <ItemGroup>\n{refs}\n  </ItemGroup>"
         xml = _make_minimal_dproj(item_groups=ig)

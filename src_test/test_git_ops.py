@@ -16,10 +16,8 @@ Tests cover:
     - diff_commits: paths argument appended correctly
 """
 
-import subprocess
 from unittest.mock import MagicMock, patch
 
-import pytest
 
 import sys
 import os
@@ -27,7 +25,7 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 import shared.git_ops as git_ops
-from shared.git_ops import GitError, diff_commits
+from shared.git_ops import diff_commits
 
 
 # ────────────────────────────────────────────────

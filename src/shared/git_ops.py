@@ -580,7 +580,7 @@ def _delete_vectors_by_path(
         deleted = getattr(result, "operation_id", None)
         log(f"  Deleted vectors for {file_path} on {branch}")
         return deleted or 0
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001  # vector delete is best-effort; the failure is reported
         log_warn(f"  Could not delete vectors for {file_path}: {exc}")
         return 0
 

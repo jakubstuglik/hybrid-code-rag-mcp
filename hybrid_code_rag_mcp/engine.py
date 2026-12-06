@@ -19,6 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Dict, List, Optional
+from hybrid_code_rag_mcp._log import log_debug
 
 _PKG = Path(__file__).resolve().parent
 
@@ -51,7 +52,8 @@ def _nltk_data_dir(home: Path) -> Optional[str]:
     """
     try:
         import llama_index.core as lic
-    except Exception:  # noqa: BLE001 - the engine reports its own import errors
+    except Exception:  # noqa: BLE001  # the engine reports its own import errors
+        log_debug("llama_index.core is not importable", exc_info=True)
         return None
     src = Path(lic.__file__).resolve().parent / "_static" / "nltk_cache"
     if not src.is_dir():

@@ -22,7 +22,7 @@ import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -81,10 +81,13 @@ def do_background_upsert(
     Cross-file batched upserts: collects all points from all files into
     one flat list, upserts in batches of 500, then does manifest bookkeeping.
     """
+    def _noop(msg):
+        return None
+
     if log_fn is None:
-        log_fn = lambda msg: None  # noqa: E731
+        log_fn = _noop
     if log_error_fn is None:
-        log_error_fn = lambda msg: None  # noqa: E731
+        log_error_fn = _noop
 
     counters = {
         "vectors_added": 0,
@@ -115,7 +118,7 @@ def do_background_upsert(
                 batch = all_points[start_idx:end_idx]
                 client.upsert(collection_name=collection_name, points=batch)
             total_upserted = len(all_points)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # test double mirrors the production bulk-upsert boundary
             log_error_fn(
                 f"[upsert-worker] Bulk upsert failed at batch "
                 f"{batch_idx + 1}/{total_batches}: {e}"

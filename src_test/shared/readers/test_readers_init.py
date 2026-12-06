@@ -10,14 +10,11 @@ Tests cover:
 """
 
 from pathlib import Path
-from typing import List, Optional
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
-import pytest
 
 from llama_index.core.schema import TextNode
 
-import shared.readers as readers_module
 from shared.readers import get_reader, load_nodes_for_file, READER_REGISTRY
 from shared.readers._base import BaseFileReader
 from shared.readers.pascal_reader import DelphiFileReader

@@ -22,6 +22,10 @@
 # uv pip install. Committed requirement
 # files are not changed.
 #
+# Lint: `ruff check .` runs before the tests with the pinned ruff from
+# requirements_dev.txt. The rules are in pyproject.toml and there are no
+# per-file ignores, so any finding (or stale noqa) fails the job.
+#
 # Reader tests that look for private fixtures under test_sources/ (not
 # in this public tree) skip themselves.
 # test_determine_actions_integration.py skips when the sibling
@@ -77,6 +81,13 @@ jobs:
           fi
           uv pip install -r requirements/requirements.txt \
             -r requirements/requirements_dev.txt
+
+      - name: Lint (ruff)
+        run: |
+          # shellcheck disable=SC1091
+          source .venv/bin/activate
+          # Rules: [tool.ruff] in pyproject.toml (no per-file ignores).
+          ruff check .
 
       - name: Run src_test
         run: |

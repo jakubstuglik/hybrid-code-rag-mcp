@@ -17,8 +17,6 @@ Tests cover:
 """
 
 from pathlib import Path
-from typing import List
-from unittest.mock import patch
 
 import pytest
 
@@ -34,7 +32,6 @@ from shared.readers.dfm_reader import (
     MAX_GROUP_CHARS,
     SMALL_OBJECT_CHARS,
 )
-from llama_index.core import Document
 
 
 # Path to real sample files
@@ -55,7 +52,7 @@ def _make_simple_dfm(objects_count: int = 3) -> str:
             [
                 f"  object Button{i}: TButton",
                 f"    Left = {i * 100}",
-                f"    Top = 10",
+                "    Top = 10",
                 f"    Caption = 'Button{i}'",
                 "  end",
             ]

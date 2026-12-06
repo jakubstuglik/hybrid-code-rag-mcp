@@ -86,12 +86,11 @@ def main() -> int:
     ap.add_argument("--questions", required=True)
     args = ap.parse_args()
     repo = Path(args.repo)
-    rows = [json.loads(l) for l in Path(args.questions).read_text(encoding="utf-8").splitlines() if l.strip()]
+    rows = [json.loads(line) for line in Path(args.questions).read_text(encoding="utf-8").splitlines() if line.strip()]
     errors = 0
     for row in rows:
         qid = row["id"]
-        gts = [row["ground_truth"]] + list(row.get("acceptable_alternatives") or [])
-        # Only the primary ground_truth must fully exist; alternatives are optional extras
+        # Only the primary ground_truth must fully exist; acceptable_alternatives are optional extras and are not verified
         gt = row["ground_truth"]
         for rel in gt["files"]:
             path = repo / rel

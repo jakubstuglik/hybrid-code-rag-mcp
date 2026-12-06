@@ -27,9 +27,9 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("qdrant_client")
-from qdrant_client import QdrantClient, models  # noqa: E402
+from qdrant_client import QdrantClient, models
 
-from src_test._index_rag_loader import (  # noqa: E402
+from src_test._index_rag_loader import (
     install_refresh_fakes,
     load_index_rag,
     make_fake_config,

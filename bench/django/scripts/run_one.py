@@ -448,7 +448,6 @@ def extract_answer_from_text(text: str) -> dict | None:
         start = text.rfind("{")
         if start != -1:
             # walk braces
-            depth = 0
             for i in range(start, -1, -1):
                 if text[i] == "}":
                     continue
@@ -546,7 +545,8 @@ def launch(cmd: list[str], env: dict[str, str], timeout_s: int, log_path: Path, 
         kill_tree(proc.pid)
         try:
             stdout, stderr = proc.communicate(timeout=15)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001  # best-effort output collection after a timeout kill
+            print(f"warning: could not collect output after killing the process: {exc}", file=sys.stderr)
             stdout, stderr = "", ""
         rc = proc.returncode
     wall = time.perf_counter() - t0
@@ -587,7 +587,7 @@ def build_record(args, question, session_id, cmd, env_note, raw: dict) -> dict:
     n_other = sum(1 for c in calls if c["class"] == "other")
     protocol_violation, notes = control_violations(args.variant, calls)
     if args.variant == "ripgrep":
-        banned = [c["name"] for c in calls if c["name"] not in {"read_file", "grep", "list_dir", "run_terminal_cmd", "rg"} and c["class"] == "retrieval" and "rg" not in c["name"].lower() and "grep" not in c["name"].lower()]
+        # (an earlier draft also listed non-retrieval tool names here; it was never used)
         # MCP tools appearing here would be a leak
         mcpish = [c["name"] for c in calls if any(x in c["name"].lower() for x in ("search_django", "search_code", "find_symbol", "search_for_pattern"))]
         if mcpish:

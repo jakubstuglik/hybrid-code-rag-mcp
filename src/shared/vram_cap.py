@@ -31,9 +31,9 @@ Usage:
 import math
 import subprocess
 import sys
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
-from shared.log import log, log_warn
+from shared.log import log, log_warn, log_debug
 
 # ── Fixed overhead constants ─────────────────────────────────────────
 # CUDA context allocation (driver, cuDNN, cuBLAS handles).
@@ -143,8 +143,8 @@ def get_gpu_vram_info(gpu_index: int = 0) -> Dict[str, Any]:
     except FileNotFoundError:
         # nvidia-smi not on PATH — no NVIDIA GPU or driver not installed
         pass
-    except Exception:
-        pass
+    except Exception:  # noqa: BLE001  # best-effort: nvidia-smi VRAM query failed
+        log_debug("nvidia-smi VRAM query failed", exc_info=True)
 
     # ── Shared VRAM estimate ─────────────────────────────────────────
     # Windows allocates up to half of system RAM as shared GPU memory,
@@ -197,8 +197,8 @@ def _estimate_shared_vram_mb() -> int:
                             return min(total_mb // 2, 16384)
             except (FileNotFoundError, PermissionError):
                 pass
-    except Exception:
-        pass
+    except Exception:  # noqa: BLE001  # best-effort: shared VRAM estimate failed
+        log_debug("shared VRAM estimate failed", exc_info=True)
     return 0
 
 
@@ -460,7 +460,8 @@ def resolve_embed_max_seq_length(config_module: Any) -> int:
                 gpus = _detect_available_gpus()
                 if gpus:
                     gpu_index = _pick_best_gpu(gpus)["index"]
-            except Exception:
+            except Exception as exc:  # noqa: BLE001  # best-effort: GPU auto-detection failed; using GPU 0
+                log_warn(f"GPU auto-detection failed ({exc}); using GPU 0")
                 gpu_index = 0
 
         gpu_info = get_gpu_vram_info(gpu_index)

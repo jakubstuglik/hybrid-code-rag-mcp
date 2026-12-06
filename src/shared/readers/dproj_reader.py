@@ -219,7 +219,7 @@ class DPROJFileReader(BaseFileReader):
                     )
                 )
             return documents
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001  # a bad file must not abort indexing of the others
             log_warn(f"Could not read {file}: {e}")
             return []
 

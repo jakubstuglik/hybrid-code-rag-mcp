@@ -28,17 +28,11 @@ Tests cover:
 from pathlib import Path
 from unittest.mock import MagicMock
 
-import pytest
 
 from shared.readers.groovy_reader import (
     GroovyFileReader,
     _build_context_prefix,
     _count_body_lines,
-    _get_class_header,
-    _get_command_kind,
-    _get_first_unit_text,
-    _get_identifier,
-    _get_method_signature,
     _get_node_text,
 )
 
@@ -176,7 +170,7 @@ class TestAstHelpers:
     """Direct tests for AST helper functions using real parses where possible."""
 
     def test_get_node_text(self):
-        reader = GroovyFileReader()
+        GroovyFileReader()
         # Indirect: exercised via load_data, but basic contract
         assert callable(_get_node_text)
 
@@ -459,7 +453,6 @@ class TestOversizeAndSplit:
         f = _write_groovy(tmp_path, "Big.groovy", src)
         reader = GroovyFileReader()
         docs = reader.load_data(f)
-        split_summaries = [d for d in docs if d.metadata.get("node_type") == "class_summary_split"]
         # Depending on exact size it may or may not cross; if it does we check the mechanism
         # At minimum the primary class_summary exists
         summaries = [d for d in docs if d.metadata.get("node_type") in ("class_summary", "class_summary_split")]

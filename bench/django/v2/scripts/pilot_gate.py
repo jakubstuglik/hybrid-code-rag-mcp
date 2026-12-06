@@ -30,7 +30,7 @@ def main() -> int:
     ap.add_argument("--out", help="Write the verdict JSON here too.")
     args = ap.parse_args()
     p = Path(args.log_dir) / f"{args.prefix}_aggjoin_scored_gated.jsonl"
-    rows = [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
+    rows = [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
     by = defaultdict(list)
     for r in rows:
         by[r["variant"]].append(r)
