@@ -294,8 +294,10 @@ needs a line-level comment with a reason: `# noqa: E402  # <why>` for an import 
 must follow the `sys.path` bootstrap, `# noqa: BLE001  # <why>` for a blind
 `except Exception`. An `except Exception` that stays must also log: `log_warn` when
 the failure changes a decision or the user should know, `log_debug(..., exc_info=True)`
-for probes and hot paths (see Logging). Only `shared/log.py` itself is exempt. A
-stale `# noqa` fails CI (RUF100).
+for probes and hot paths (see Logging). `src_test/test_except_handlers_log.py` enforces
+this for `src/` and `hybrid_code_rag_mcp/`; its small allowlist names the exceptions (the
+logger itself, and handlers that hand the error to another thread or to `check.errors`).
+A stale `# noqa` fails CI (RUF100).
 
 ```bash
 ruff check .                       # same as CI
