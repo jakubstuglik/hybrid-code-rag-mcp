@@ -81,10 +81,13 @@ def do_background_upsert(
     Cross-file batched upserts: collects all points from all files into
     one flat list, upserts in batches of 500, then does manifest bookkeeping.
     """
+    def _noop(msg):
+        return None
+
     if log_fn is None:
-        log_fn = lambda msg: None  # noqa: E731
+        log_fn = _noop
     if log_error_fn is None:
-        log_error_fn = lambda msg: None  # noqa: E731
+        log_error_fn = _noop
 
     counters = {
         "vectors_added": 0,

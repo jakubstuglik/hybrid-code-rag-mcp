@@ -90,7 +90,7 @@ def main() -> int:
     errors = 0
     for row in rows:
         qid = row["id"]
-        # Only the primary ground_truth must fully exist; alternatives are optional extras
+        # Only the primary ground_truth must fully exist; acceptable_alternatives are optional extras and are not verified
         gt = row["ground_truth"]
         for rel in gt["files"]:
             path = repo / rel

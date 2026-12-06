@@ -2124,7 +2124,7 @@ def _main_branch_labels() -> set[str]:
         from config_loader import get_repo_groups
 
         return {g["main_branch"] for g in get_repo_groups(config) if g.get("main_branch")}
-    except Exception as exc:  # noqa: BLE001  # no git repos configured or bad config
+    except Exception as exc:  # noqa: BLE001  # a bad config is reported and treated as "no main branches"
         log_warn(f"Could not resolve main branch labels: {exc}")
         return set()
 
@@ -4361,7 +4361,7 @@ if args.dry_run:
 # directory) take an exclusive per-index lock (see shared.index_write_lock).
 # This process is the sole owner of that lock: it holds it until exit.
 # --dry-run, --help and --version never reach here.
-from shared.index_write_lock import EXIT_LOCKED, IndexLocked, acquire_write_lock  # noqa: E402  # dry-run returned above; only write runs lock
+from shared.index_write_lock import EXIT_LOCKED, IndexLocked, acquire_write_lock  # noqa: E402  # lock code is imported only on the write path, below the read-only exits
 
 _index_lock = None
 try:

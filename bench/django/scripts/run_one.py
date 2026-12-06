@@ -587,6 +587,7 @@ def build_record(args, question, session_id, cmd, env_note, raw: dict) -> dict:
     n_other = sum(1 for c in calls if c["class"] == "other")
     protocol_violation, notes = control_violations(args.variant, calls)
     if args.variant == "ripgrep":
+        # (an earlier draft also listed non-retrieval tool names here; it was never used)
         # MCP tools appearing here would be a leak
         mcpish = [c["name"] for c in calls if any(x in c["name"].lower() for x in ("search_django", "search_code", "find_symbol", "search_for_pattern"))]
         if mcpish:

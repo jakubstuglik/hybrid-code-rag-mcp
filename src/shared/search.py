@@ -54,7 +54,7 @@ def _state_doc_from_index(index: Any, cfg: Any) -> Any:
 
     try:
         doc, _source = read_index_state(client, collection)
-    except Exception:  # noqa: BLE001  # a missing client must not break search
+    except Exception:  # noqa: BLE001  # a failed state read must not break search
         log_debug("could not read the index state document", exc_info=True)
         return None
     return doc

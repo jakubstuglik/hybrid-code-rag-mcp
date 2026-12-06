@@ -494,6 +494,30 @@ class TestGetBranchTombstones:
 
         assert result == []
 
+    def test_corrupt_manifest_warns_once_per_path(self, tmp_path):
+        """The overlay search calls this on every query: warn once, then stay quiet."""
+        import io
+
+        import shared.log as log_module
+
+        manifest_path = tmp_path / "index_manifest_branch_feature_once.json"
+        manifest_path.write_text("{corrupt", encoding="utf-8")
+        cfg = _make_cfg()
+        cfg.get_index_path = lambda: str(tmp_path)
+        branch_dedup_mod._WARNED_MANIFESTS.clear()
+        buf = io.StringIO()
+        original = log_module._stream
+        log_module._stream = buf
+        try:
+            with patch("shared.git_ops.sanitize_branch_name", return_value="feature_once"):
+                for _ in range(3):
+                    assert branch_dedup_mod.get_branch_tombstones("feature/once", cfg) == []
+        finally:
+            log_module._stream = original
+            branch_dedup_mod._WARNED_MANIFESTS.clear()
+
+        assert buf.getvalue().count("[WARN]") == 1
+
 
 # ────────────────────────────────────────────────
 # get_main_branch_name()

@@ -1408,7 +1408,7 @@ class TestRerankResults:
                 if "OrdersDM" in r.node.metadata["file_path"]:
                     target_overview_idx = i
 
-        assert target_overview_idx == 0  # Target class_overview is first
+        assert target_overview_idx == 0  # Target class_overview is first (the cross-file one is not tracked)
 
     def test_desired_top_k_none_returns_all(self):
         """When desired_top_k is None, all nodes are returned (just reordered)."""

@@ -31,6 +31,10 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 - `HCR_DEBUG=1` prints `[DEBUG]` lines with tracebacks for failures that the
   indexer, the MCP server and the launcher otherwise swallow. Off by default.
 
+### Changed
+- `config.py` no longer imports `Path` (it was unused). A private config that does
+  `from config import *` and relies on `Path` must import it itself.
+
 ### Deprecated
 - The per-repository `diff_full_reindex_threshold` key in `git_repo` entries of
   `SOURCE_DIRS` never had any effect: the indexer only reads the global
