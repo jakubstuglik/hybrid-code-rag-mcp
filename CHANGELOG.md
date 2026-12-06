@@ -27,6 +27,36 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-06
+
+### Added
+- Install from PyPI and run with uv: `uvx hybrid-code-rag-mcp setup`. The
+  setup wizard picks the embedding backend and writes the config; the
+  wrapper also offers `add`, `index` and `serve`. Docs start with a new
+  Step 0 that installs uv.
+- An in-process ONNX embedding backend (fastembed, `EMBED_BACKEND=onnx`) for
+  machines without Docker. TEI stays the default when Docker is available.
+- A managed Qdrant binary that the CLI downloads and runs on its own port,
+  and refuses to reuse a foreign Qdrant instance.
+- An index write lock: overlapping write runs on the same index exit with
+  code 75 instead of running concurrently.
+- A publish workflow: a `v*` tag builds the sdist and wheel, publishes them to
+  PyPI with trusted publishing and attaches them to the GitHub Release.
+
+### Changed
+- Provenance now blocks mixing embedding backends in one collection. Vectors
+  from ONNX and from TEI are never written together; an ONNX write on a legacy
+  (pre-provenance) collection is a hard error, so reindex with `--clear` to
+  switch backends.
+- Old commands and a classic clone work as before; the new wrapper is
+  additive and `EMBED_BACKEND` defaults to the previous behaviour.
+
+### Fixed
+- `requirements`: pin `onnxruntime-gpu==1.24.4` (1.24.3 has no wheels).
+
+### Upgrade notes
+- No config change and no `--clear` for existing TEI setups.
+
 ## [0.25.0] - 2026-11-30
 
 ### Fixed
@@ -901,7 +931,8 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 - Qdrant backend with hybrid dense + sparse (BM25-style) search, incremental
   refresh driven by a manifest, path mapping and path excludes.
 
-[Unreleased]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.22.1...v0.23.0
