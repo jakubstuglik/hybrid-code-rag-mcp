@@ -2152,7 +2152,7 @@ def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
         try:
             with open(manifest_file, "r", encoding="utf-8") as f:
                 branch_data = json.load(f)
-        except Exception as err:  # noqa: BLE001  # a corrupt branch manifest is skipped
+        except (OSError, ValueError) as err:
             log_warn(f"Skipping unreadable branch manifest {manifest_file}: {err}")
             continue
 
@@ -3429,7 +3429,7 @@ def _perform_refresh_qdrant_impl(
                     is_empty_file = True
                 else:
                     is_no_content = True
-            except Exception:  # noqa: BLE001  # an unreadable file is classified as having no content
+            except OSError:
                 log_debug("could not stat a file while classifying skipped files", exc_info=True)
                 is_no_content = True
         else:

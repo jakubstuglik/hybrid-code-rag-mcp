@@ -265,7 +265,7 @@ def get_branch_tombstones(feature_branch: str, config) -> List[str]:
         with open(manifest_path, "r", encoding="utf-8") as f:
             data = json.load(f)
         return data.get("tombstones", [])
-    except Exception as exc:  # noqa: BLE001  # best-effort: could not read branch tombstones
+    except (OSError, ValueError, AttributeError) as exc:
         log_warn(f"Could not read branch tombstones from {manifest_path}: {exc}")
         return []
 

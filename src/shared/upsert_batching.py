@@ -46,7 +46,7 @@ def point_size(point: Any) -> int:
             log_debug("custom size estimate failed", exc_info=True)
     try:
         return len(json.dumps(point, default=str))
-    except Exception:  # noqa: BLE001  # best-effort: JSON size estimate failed; using str() length
+    except (TypeError, ValueError):
         log_debug("JSON size estimate failed; using str() length", exc_info=True)
         return len(str(point))
 

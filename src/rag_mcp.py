@@ -244,7 +244,7 @@ def main():
     def _safe_int(value):
         try:
             return int(value)
-        except Exception:  # noqa: BLE001  # any bad value means "not set"
+        except (TypeError, ValueError, OverflowError):
             log_debug("not an integer; ignoring the value", exc_info=True)
             return None
 
@@ -266,7 +266,7 @@ def main():
 
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
-        except Exception:  # noqa: BLE001  # best-effort: could not read a snippet file
+        except OSError:
             log_debug("could not read a snippet file", exc_info=True)
             return ""
 

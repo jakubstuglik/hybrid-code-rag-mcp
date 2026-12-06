@@ -431,6 +431,6 @@ def main(argv: Optional[List[str]] = None) -> None:
         for stream in (sys.stdout, sys.stderr):
             try:
                 stream.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
-            except Exception:  # noqa: BLE001  # best-effort: could not switch the stream to UTF-8
+            except (AttributeError, OSError, ValueError):
                 log_debug("could not switch the stream to UTF-8", exc_info=True)
     app(args=argv, prog_name="hybrid-code-rag-mcp")

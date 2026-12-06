@@ -144,7 +144,7 @@ def status(port: int) -> dict:
     if pf.exists():
         try:
             info["pid"] = json.loads(pf.read_text(encoding="utf-8")).get("pid")
-        except Exception:  # noqa: BLE001  # best-effort: could not read the pid from the pid file
+        except (OSError, ValueError, AttributeError):
             log_debug("could not read the pid from the pid file", exc_info=True)
     return info
 
@@ -181,7 +181,7 @@ def _pid_record() -> dict:
     try:
         data = json.loads(pf.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
-    except Exception:  # noqa: BLE001  # best-effort: could not read the Qdrant pid file
+    except (OSError, ValueError):
         log_debug("could not read the Qdrant pid file", exc_info=True)
         return {}
 
@@ -346,7 +346,7 @@ def stop() -> bool:
         return False
     try:
         pid = int(json.loads(pf.read_text(encoding="utf-8")).get("pid"))
-    except Exception:  # noqa: BLE001  # best-effort: Qdrant pid file is unreadable; removing it
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError):
         log_debug("Qdrant pid file is unreadable; removing it", exc_info=True)
         pf.unlink(missing_ok=True)
         return False
