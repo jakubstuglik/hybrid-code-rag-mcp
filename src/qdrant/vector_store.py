@@ -10,8 +10,9 @@ from llama_index.vector_stores.qdrant import QdrantVectorStore
 from llama_index.core import StorageContext
 import config as _base_config
 
-from shared.log import log, log_warn, log_debug
+from shared.log import log, log_warn
 from shared.qdrant_client import get_qdrant_client_pair
+from shared.qdrant_errors import log_unreadable
 
 
 # ── Sparse encoder cache ─────────────────────────────────────────────
@@ -186,12 +187,10 @@ def detect_collection_mode(
         "dense" if it uses unnamed/single dense vectors,
         "unknown" if the collection doesn't exist or can't be read.
     """
-    from qdrant_client.http.exceptions import UnexpectedResponse
-
     try:
         info = client.get_collection(collection_name=collection_name)
-    except (UnexpectedResponse, Exception):  # noqa: BLE001  # best-effort: could not read the collection to detect its mode
-        log_debug("could not read the collection to detect its mode", exc_info=True)
+    except Exception as exc:  # noqa: BLE001  # best-effort: could not read the collection to detect its mode
+        log_unreadable(f"Could not read {collection_name} to detect its mode; using unknown", exc)
         return "unknown"
 
     vectors_config = info.config.params.vectors

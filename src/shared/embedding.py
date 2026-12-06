@@ -19,6 +19,7 @@ except ImportError:  # only the PyTorch backend needs it (not TEI/ONNX/OpenAI)
     HuggingFaceEmbedding = None  # type: ignore[assignment,misc]
 
 from shared.log import log, log_warn, log_debug
+from shared.qdrant_errors import log_unreadable
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -428,8 +429,8 @@ def get_collection_provenance(client: Any, collection_name: str) -> Optional[str
         if points:
             payload = points[0].payload or {}
             return payload.get("embed_backend")
-    except Exception:  # noqa: BLE001  # best-effort: could not read the stored provenance point
-        log_debug("could not read the stored provenance point", exc_info=True)
+    except Exception as exc:  # noqa: BLE001  # best-effort: could not read the stored provenance point
+        log_unreadable(f"Could not read the stored provenance of {collection_name}", exc)
 
     return None
 
@@ -748,8 +749,8 @@ def _resolve_pytorch_device(device_setting: str) -> str:
                     f"({best['name']}, {best['free_mb']} MiB free)"
                 )
                 return f"cuda:{best['index']}"
-        except Exception:  # noqa: BLE001  # best-effort: GPU auto-detection failed
-            log_debug("GPU auto-detection failed", exc_info=True)
+        except Exception as exc:  # noqa: BLE001  # best-effort: GPU auto-detection failed
+            log_warn(f"GPU auto-detection failed ({exc}); keeping the device setting")
         # nvidia-smi unavailable or failed — try torch directly
         try:
             import torch

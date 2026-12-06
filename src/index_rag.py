@@ -4490,8 +4490,8 @@ if args.collect_perf_stats:
                 _gpus = _detect_available_gpus()
                 if _gpus:
                     _monitor_gpu = _pick_best_gpu(_gpus)["index"]
-            except Exception:  # noqa: BLE001  # best-effort: GPU auto-detection failed; keeping the configured GPU
-                log_debug("GPU auto-detection failed; keeping the configured GPU", exc_info=True)
+            except Exception as read_err:  # noqa: BLE001  # best-effort: GPU auto-detection failed; keeping the configured GPU
+                log_warn(f"GPU auto-detection failed ({read_err}); keeping the configured GPU")
         else:
             try:
                 _monitor_gpu = int(_tei_gpu)
@@ -4506,8 +4506,8 @@ if args.collect_perf_stats:
                 _gpus = _detect_available_gpus()
                 if _gpus:
                     _monitor_gpu = _pick_best_gpu(_gpus)["index"]
-            except Exception:  # noqa: BLE001  # best-effort: GPU auto-detection failed; keeping the configured GPU
-                log_debug("GPU auto-detection failed; keeping the configured GPU", exc_info=True)
+            except Exception as read_err:  # noqa: BLE001  # best-effort: GPU auto-detection failed; keeping the configured GPU
+                log_warn(f"GPU auto-detection failed ({read_err}); keeping the configured GPU")
         elif _dev.startswith("cuda:"):
             try:
                 _monitor_gpu = int(_dev.split(":")[1])

@@ -460,8 +460,8 @@ def resolve_embed_max_seq_length(config_module: Any) -> int:
                 gpus = _detect_available_gpus()
                 if gpus:
                     gpu_index = _pick_best_gpu(gpus)["index"]
-            except Exception:  # noqa: BLE001  # best-effort: GPU auto-detection failed; using GPU 0
-                log_debug("GPU auto-detection failed; using GPU 0", exc_info=True)
+            except Exception as exc:  # noqa: BLE001  # best-effort: GPU auto-detection failed; using GPU 0
+                log_warn(f"GPU auto-detection failed ({exc}); using GPU 0")
                 gpu_index = 0
 
         gpu_info = get_gpu_vram_info(gpu_index)
