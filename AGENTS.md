@@ -186,7 +186,14 @@ python src/index_rag.py
 
 # Run with a config override
 python src/index_rag.py --config self-index
+
+# Generate chunk histograms without embedding or Qdrant
+python src/index_rag.py --config self-index --calculate-histogram
 ```
+
+Chunk histograms are branch-aware: `chunk_histogram.json` for the main branch and
+`chunk_histogram_branch_<name>.json` for overlays. The `--calculate-histogram` flag
+generates them without embedding or Qdrant (it still takes the index write lock).
 
 ### Cron Guard Scripts
 
@@ -223,6 +230,16 @@ python src/git_pull_guard.py --config config_myproject
     .venv/bin/python src/git_pull_guard.py --config config_myproject >> /home/user/git_pull.log 2>&1 && \
     .venv/bin/python src/refresh_guard.py --config config_myproject --yes >> /home/user/index_refresh.log 2>&1
 ```
+
+### Before a public push
+
+The repository is public and pushed history is permanent. Before pushing a branch or a
+tag to a public remote, scan every commit being pushed (diffs, commit messages, changed
+paths, tag names and tag messages) for private names: machine, user and company names
+and the names of private projects. Do this by hand every time. The author also runs an
+untracked local pre-push hook that scans the range automatically; it is a safety net, not
+a replacement for the manual scan. Keep the list of names, and hashes of it, out of the
+repository.
 
 ### Releases
 
