@@ -4,6 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/jakubstuglik/hybrid-code-rag-mcp/releases/latest"><img src="https://img.shields.io/github/v/release/jakubstuglik/hybrid-code-rag-mcp" alt="Latest release"></a>
+  <a href="https://pypi.org/project/hybrid-code-rag-mcp/"><img src="https://img.shields.io/pypi/v/hybrid-code-rag-mcp" alt="PyPI"></a>
   <a href="https://github.com/jakubstuglik/hybrid-code-rag-mcp/actions/workflows/tests.yml"><img src="https://img.shields.io/github/actions/workflow/status/jakubstuglik/hybrid-code-rag-mcp/tests.yml?branch=master" alt="Tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/python-3.12-3776AB.svg?logo=python&logoColor=white" alt="Python 3.12">
@@ -14,7 +15,94 @@
 
 **A local code search engine for AI agents: an incremental indexer, hybrid (dense + BM25) retrieval and an MCP server.** Code is chunked along its syntax and indexed in Qdrant with BM25 and dense vectors; after the first build, each refresh re-embeds only the files changed since the last indexed commit. The MCP server is one interface on top of the indexer and the retrieval engine: it serves search to Claude Code, Cursor, Cline, OpenCode, Grok Build or any MCP client as a tool.
 
-## Quickstart
+## Step 0: install uv
+
+uv downloads its own Python, so you do not need a separate Python install.
+
+Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+Linux and macOS:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+Then open a **new terminal** and check that it worked:
+
+```text
+uvx --version
+```
+
+If you see `uvx : The term 'uvx' is not recognized` (PowerShell),
+`'uvx' is not recognized as an internal or external command` (CMD), or
+`uvx: command not found` (bash), uv is not on this terminal's `PATH`.
+Finish the install, open a new terminal, and run `uvx --version` again.
+
+### Alternatives: pipx and pip
+
+```text
+pipx install hybrid-code-rag-mcp
+# or
+pip install hybrid-code-rag-mcp
+```
+
+Then run `hybrid-code-rag-mcp setup` (and `add`, `index`, `serve`) without
+the `uvx` prefix. `python -m hybrid_code_rag_mcp setup` also works after
+`pip install`.
+
+## Install with uvx (recommended)
+
+```text
+uvx hybrid-code-rag-mcp setup
+```
+
+`setup` asks for a repository, detects GPU and Docker, indexes the tree,
+and prints an MCP client snippet. Afterwards:
+
+```text
+uvx hybrid-code-rag-mcp add <path>
+uvx hybrid-code-rag-mcp index
+uvx hybrid-code-rag-mcp serve my-app
+```
+
+Example snippet (`command` is an absolute `uvx` path so MCP clients do not
+need your `PATH`):
+
+```json
+{
+  "mcpServers": {
+    "hcr-my-app": {
+      "command": "C:\\Users\\you\\.local\\bin\\uvx.exe",
+      "args": ["hybrid-code-rag-mcp", "serve", "my-app"]
+    }
+  }
+}
+```
+
+Full install notes, GPU options, and troubleshooting: [docs/install.md](docs/install.md).
+
+### Docker/TEI vs ONNX (CPU, measured)
+
+Measured on 2026-12-05 on a 24-core / 32-thread laptop CPU (no GPU used),
+embedding 1 513 chunks of this repository's `src/` and `docs/`:
+
+| | ONNX in-process (CPU) | TEI CPU in Docker |
+|---|---|---|
+| Throughput (1 024-token cap) | 2.6 chunks/s | 3.7 chunks/s |
+| Throughput (4 096-token cap) | 2.3 chunks/s (sample) | not measured |
+| Memory | 1.7 GB peak RSS (1 024 cap); 3.1–5 GB at 4 096 | 1.2 GB with a 4 GB cap and `--max-batch-tokens 1024`; ~13 GB uncapped with TEI defaults |
+| Query p50 / p95 | 21 / 25 ms | 31 / 56 ms |
+
+GPU numbers are not measured yet. When Docker is present, `setup`
+proposes TEI in Docker (the faster option, especially with an NVIDIA
+GPU). Without Docker it uses in-process ONNX and mentions TEI as an
+option if you install Docker.
+
+## Quickstart (Docker Compose sample)
 
 A Docker Compose stack (CPU by default, optional NVIDIA GPU) indexes a sample repo and serves MCP at `http://localhost:8125/mcp` in a few minutes. Only the MCP port is published.
 
@@ -154,15 +242,13 @@ The default dense model is [`jinaai/jina-embeddings-v2-base-code`](https://huggi
 
 An index can be built on one machine and queried from another (remote Qdrant), but the query side still needs the same embedding model to embed queries.
 
-## Quick Start
+## Classic install from a clone (still supported)
 
-To try the stack on CPU in about five minutes, with no virtualenv and no
-GPU, follow [QUICKSTART.md](QUICKSTART.md): `docker compose up` indexes a
-bundled sample project and serves MCP at `http://localhost:8125/mcp`. An
-optional Compose override uses an NVIDIA GPU for the embedder.
-
-The steps below install the project on the host and index a codebase of
-your own (or this repository).
+The clone workflow (`python src/index_rag.py --config ...`,
+`project-configs/`, `scripts/*.bat` / `*.sh`) is unchanged. To try a
+bundled sample with Docker Compose and no virtualenv, see
+[QUICKSTART.md](QUICKSTART.md). The steps below install the project on
+the host and index a codebase of your own (or this repository).
 
 ### 1. Install
 
@@ -349,7 +435,9 @@ Each server exposes two tools (names are configurable):
 
 | Topic | Where |
 |---|---|
+| Install with `uvx` (recommended), TEI vs ONNX, and pipx/pip | [docs/install.md](docs/install.md) |
 | Full installation (CUDA, OpenVINO, TEI, OpenAI-compatible servers, Qdrant modes) | [docs/installation.md](docs/installation.md) |
+|| Publishing a PyPI release (trusted publishing) | [docs/releasing.md](docs/releasing.md) |
 | Configuration and the full parameter reference | [docs/configuration.md](docs/configuration.md) |
 | Hybrid fusion modes (minmax, rrf, dbsf) and query-adaptive alpha | [docs/hybrid-fusion.md](docs/hybrid-fusion.md) |
 | Reranker: generic core, per-language profiles, query-intent rules | [docs/reranker.md](docs/reranker.md) |

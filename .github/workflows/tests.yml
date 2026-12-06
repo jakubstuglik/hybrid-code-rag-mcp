@@ -17,9 +17,9 @@
 # program.
 #
 # requirements.txt pins onnxruntime-gpu for local GPU machines. The
-# GitHub runner has no NVIDIA driver, and onnxruntime-gpu==1.24.3 has
-# no Linux wheel, so the install step rewrites only the checkout copy
-# to onnxruntime==1.24.3 before uv pip install. Committed requirement
+# GitHub runner has no NVIDIA driver, so the install step rewrites only
+# the checkout copy to the CPU wheel onnxruntime==1.24.4 before
+# uv pip install. Committed requirement
 # files are not changed.
 #
 # Reader tests that look for private fixtures under test_sources/ (not
@@ -66,9 +66,9 @@ jobs:
           # shellcheck disable=SC1091
           source .venv/bin/activate
           # Checkout copy only; does not change the committed file.
-          sed -i 's/^onnxruntime-gpu==1.24.3$/onnxruntime==1.24.3/' \
+          sed -i 's/^onnxruntime-gpu==1.24.4$/onnxruntime==1.24.4/' \
             requirements/requirements.txt
-          grep -qx 'onnxruntime==1.24.3' requirements/requirements.txt
+          grep -qx 'onnxruntime==1.24.4' requirements/requirements.txt
           if grep -E '^onnxruntime-gpu|^nvidia-' \
               requirements/requirements.txt \
               requirements/requirements_dev.txt; then

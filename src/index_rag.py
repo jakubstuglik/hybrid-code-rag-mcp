@@ -645,18 +645,33 @@ def ensure_file_path_payload_index(client=None) -> None:
 
 
 def _ensure_full_provenance(client) -> None:
-    """Backfill full embedding provenance on collections that lack it."""
+    """Backfill full embedding provenance on collections that lack it.
+
+    Never stamps ``onnx`` onto a collection that already has points from
+    another or unknown backend: those predate ONNX and must be re-indexed
+    with ``--clear`` rather than relabelled.
+    """
     from shared import index_meta
 
-    stored, _legacy = index_meta.read_provenance(client, config.COLLECTION_NAME)
+    stored, legacy = index_meta.read_provenance(client, config.COLLECTION_NAME)
     if stored is not None:
         return
     layout = index_meta.collection_vector_params(client, config.COLLECTION_NAME)
     if layout is None:
         return
+    family = get_embed_backend_family(config)
+    nonempty = index_meta.collection_has_points(client, config.COLLECTION_NAME)
+    if not index_meta.can_backfill_provenance(legacy, family, nonempty=nonempty):
+        log_error(
+            "Not backfilling provenance: the collection already has points "
+            "and no recorded backend that is compatible with "
+            f"{family!r}. Stamping that family would hide a mixed embedding "
+            f"space. {index_meta.FIX_LINE}"
+        )
+        return
     embed_model = get_embed_model(device=config.INDEX_EMBED_DEVICE, cfg=config)
     prov = index_meta.build_provenance(
-        config, embed_model, layout, backend_family=get_embed_backend_family(config)
+        config, embed_model, layout, backend_family=family
     )
     if prov["dimension"] != layout["dimension"]:
         log_error(
@@ -4077,8 +4092,11 @@ VERBOSE = args.verbose
 # Initialize timing tracker with verbose setting
 timing_tracker = TimingTracker(verbose=VERBOSE)
 
-# --log-to-file: tee all output to a timestamped log file in the index directory
-if args.log_to_file:
+def _configure_log_to_file() -> None:
+    """Start --log-to-file teeing. Write runs call this after the lock."""
+    global _log_to_file_started
+    if not args.log_to_file or _log_to_file_started:
+        return
     from shared.log import configure_tee
 
     _log_ts = datetime.now().strftime("%Y%m%d%H%M%S")
@@ -4086,6 +4104,10 @@ if args.log_to_file:
     _log_file.parent.mkdir(parents=True, exist_ok=True)
     configure_tee(str(_log_file))
     log(f"Logging to file: {_log_file}")
+    _log_to_file_started = True
+
+
+_log_to_file_started = False
 
 log(f"hybrid-code-rag-mcp {HCR_VERSION} indexer")
 if not _symbol_policy.is_default:
@@ -4340,7 +4362,34 @@ def run_calculate_histogram():
 
 
 if args.dry_run:
+    # dry-run does not take the write lock; still honor --log-to-file.
+    _configure_log_to_file()
     run_dry_run()
+
+# Write runs (and --calculate-histogram, which writes into the index
+# directory) take an exclusive per-index lock (see shared.index_write_lock).
+# This process is the sole owner of that lock: it holds it until exit.
+# --dry-run, --help and --version never reach here.
+from shared.index_write_lock import EXIT_LOCKED, IndexLocked, acquire_write_lock
+
+_index_lock = None
+try:
+    _index_lock = acquire_write_lock(config)
+except IndexLocked as exc:
+    log_error(str(exc))
+    sys.exit(EXIT_LOCKED)
+else:
+    import atexit
+
+    def _release_index_lock() -> None:
+        lock = _index_lock
+        if lock is not None:
+            lock.release()
+
+    atexit.register(_release_index_lock)
+
+# After the lock: log file and histogram writes go into the index directory.
+_configure_log_to_file()
 
 if args.calculate_histogram:
     run_calculate_histogram()

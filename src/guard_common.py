@@ -296,12 +296,64 @@ def kill_process_tree(pid: int, log: LogFn, *, timeout: float = 10.0) -> None:
     log(f"Process {pid} killed.")
 
 
+# On Windows, msvcrt.locking locks a *byte range*, and a non-holder cannot
+# read that range. The first byte is the mutex; the holder PID starts at
+# offset 1 so another process can still read it. fcntl.flock on Linux locks
+# the whole file for writers but still allows this read.
+LOCK_REGION_BYTES = 1
+PID_OFFSET = 1
+
+
+def _os_open(path: Path, flags: int, mode: int = 0o666) -> int:
+    if os.name == "nt":
+        flags |= getattr(os, "O_BINARY", 0)
+    return os.open(path, flags, mode)
+
+
+def read_lock_pid(path: Path) -> int | None:
+    """Return the PID written after the locked byte, or None if unreadable.
+
+    Uses unbuffered ``os.lseek``/``os.read`` starting at :data:`PID_OFFSET`
+    so this never reads the msvcrt-locked first byte (which can block
+    on Windows).
+    """
+    try:
+        fd = _os_open(path, os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        os.lseek(fd, PID_OFFSET, os.SEEK_SET)
+        raw = os.read(fd, 32)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    text = raw.decode("ascii", "replace").strip()
+    token = text.split()[0] if text else ""
+    if token.isdigit():
+        return int(token)
+    return None
+
+
+def _write_holder_pid(fh) -> None:
+    """Write a padding lock-byte and then this process's PID."""
+    payload = b"\n" + str(os.getpid()).encode("ascii") + b"\n"
+    fh.seek(0)
+    fh.write(payload)
+    fh.truncate()
+    fh.flush()
+
+
 class GuardLock:
     """Exclusive lock on a small file, released on close or process exit.
 
     ``acquire(timeout_s)`` waits up to *timeout_s* seconds and returns False
     when another process still holds the lock. The OS drops the lock when the
     holder dies, so a killed guard never leaves it stuck.
+
+    The first byte of the file is the lock region (msvcrt byte-range lock
+    on Windows). The holder PID is written after that byte so other
+    processes can read it without touching the locked range.
     """
 
     def __init__(self, path: Path) -> None:
@@ -310,16 +362,20 @@ class GuardLock:
 
     def acquire(self, timeout_s: float = 60.0, poll_s: float = 0.2) -> bool:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        fh = open(self.path, "a+b")
+        # Unbuffered so we never read the locked first byte on Windows.
+        fd = _os_open(self.path, os.O_RDWR | os.O_CREAT)
+        try:
+            if os.fstat(fd).st_size < LOCK_REGION_BYTES:
+                os.write(fd, b"\n")
+        except OSError:
+            pass
+        fh = os.fdopen(fd, "r+b", buffering=0)
         deadline = time.monotonic() + max(0.0, timeout_s)
         while True:
             if _try_lock(fh):
                 self._fh = fh
                 try:
-                    fh.seek(0)
-                    fh.truncate()
-                    fh.write(str(os.getpid()).encode("ascii"))
-                    fh.flush()
+                    _write_holder_pid(fh)
                 except OSError:
                     pass
                 return True
@@ -351,7 +407,7 @@ if os.name == "nt":  # pragma: no cover - exercised on Windows
 
     def _try_lock(fh) -> bool:
         try:
-            fh.seek(0)
+            os.lseek(fh.fileno(), 0, os.SEEK_SET)
             msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
             return True
         except OSError:
@@ -359,7 +415,7 @@ if os.name == "nt":  # pragma: no cover - exercised on Windows
 
     def _unlock(fh) -> None:
         try:
-            fh.seek(0)
+            os.lseek(fh.fileno(), 0, os.SEEK_SET)
             msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
         except OSError:
             pass

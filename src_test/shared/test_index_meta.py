@@ -979,9 +979,107 @@ def test_families_compatible():
     assert im.families_compatible("tei", "openai")
     assert im.families_compatible("openai", "tei")
     assert im.families_compatible("tei", "tei")
+    assert im.families_compatible("onnx", "onnx")
     assert im.families_compatible(None, "pytorch")
+    assert im.families_compatible(None, "tei")
+    assert im.families_compatible(None, "openai")
+    assert im.families_compatible(None, "onnx")
+    assert im.families_compatible("onnx", None)
+    assert im.families_compatible(None, "pytorch", collection_nonempty=True)
+    assert im.families_compatible(None, "tei", collection_nonempty=True)
+    assert im.families_compatible(None, "openai", collection_nonempty=True)
+    assert not im.families_compatible(None, "onnx", collection_nonempty=True)
+    assert im.can_backfill_provenance(None, "onnx", nonempty=False)
+    assert not im.can_backfill_provenance(None, "onnx", nonempty=True)
+    assert im.can_backfill_provenance(None, "tei", nonempty=True)
+    assert im.can_backfill_provenance("onnx", "onnx", nonempty=True)
     assert not im.families_compatible("pytorch", "tei")
     assert not im.families_compatible("openai", "pytorch")
+    assert not im.families_compatible("onnx", "tei")
+    assert not im.families_compatible("tei", "onnx")
+    assert not im.families_compatible("onnx", "pytorch")
+    assert not im.families_compatible("pytorch", "onnx")
+    assert not im.families_compatible("onnx", "openai")
+    assert not im.families_compatible("openai", "onnx")
+
+
+def test_verify_same_backend_family_is_ok(client):
+    stored = _store(client, family="onnx", cfg=_cfg(EMBED_BACKEND="onnx", USE_TEI=False,
+                                                    EMBED_MAX_SEQ_LENGTH=1024))
+    check = im.verify_provenance(
+        stored, _cfg(EMBED_BACKEND="onnx", USE_TEI=False, EMBED_MAX_SEQ_LENGTH=1024),
+        FakeEmbed(), im.collection_vector_params(client, "dense"),
+    )
+    assert check.ok, check.errors
+    tei = _store(client, name="hybrid", family="tei")
+    assert im.verify_provenance(
+        tei, _cfg(), FakeEmbed(), im.collection_vector_params(client, "hybrid"),
+    ).ok
+
+
+def test_verify_onnx_to_tei_and_tei_to_onnx_are_blocked(client):
+    fix = "re-index with --clear, or switch the config back to the original backend"
+    tei = _store(client, family="tei", cfg=_cfg(EMBED_MAX_SEQ_LENGTH=1024))
+    to_onnx = im.verify_provenance(
+        tei, _cfg(EMBED_BACKEND="onnx", USE_TEI=False, EMBED_MAX_SEQ_LENGTH=1024),
+        FakeEmbed(), im.collection_vector_params(client, "dense"),
+    )
+    assert not to_onnx.ok
+    assert any("backend family" in e and "tei" in e and "onnx" in e and fix in e for e in to_onnx.errors), to_onnx.errors
+    onnx = _store(client, name="hybrid", family="onnx",
+                  cfg=_cfg(EMBED_BACKEND="onnx", USE_TEI=False, EMBED_MAX_SEQ_LENGTH=1024))
+    to_tei = im.verify_provenance(
+        onnx, _cfg(USE_TEI=True, EMBED_MAX_SEQ_LENGTH=1024),
+        FakeEmbed(), im.collection_vector_params(client, "hybrid"),
+    )
+    assert not to_tei.ok
+    assert any("backend family" in e and "onnx" in e and "tei" in e and fix in e for e in to_tei.errors), to_tei.errors
+
+
+def test_verify_missing_backend_family_is_legacy_ok(client):
+    stored = _store(client, family="tei")
+    stored.pop("embed_backend", None)
+    # tei / pytorch / openai still work on a legacy record (master behaviour).
+    assert im.verify_provenance(
+        stored, _cfg(), FakeEmbed(), im.collection_vector_params(client, "dense"),
+    ).ok
+    assert im.verify_provenance(
+        stored, _cfg(USE_TEI=False), FakeEmbed(), im.collection_vector_params(client, "dense"),
+    ).ok
+    # ONNX did not exist when this record was written.
+    check = im.verify_provenance(
+        stored, _cfg(EMBED_BACKEND="onnx", USE_TEI=False),
+        FakeEmbed(), im.collection_vector_params(client, "dense"),
+    )
+    assert not check.ok
+    assert any("backend family" in e and "onnx" in e and "legacy" in e
+               and "re-index with --clear" in e for e in check.errors), check.errors
+
+
+def test_verify_rejects_different_model_even_across_onnx_and_tei(client):
+    stored = _store(client, family="tei")
+    check = im.verify_provenance(
+        stored, _cfg(EMBED_BACKEND="onnx", USE_TEI=False, MODEL_NAME="org/other"),
+        FakeEmbed(), im.collection_vector_params(client, "dense"),
+    )
+    assert not check.ok
+    assert any("model name" in e for e in check.errors)
+    assert any("backend family" in e for e in check.errors)
+
+
+def test_verify_max_length_and_pooling_when_stored(client):
+    stored = _store(client, cfg=_cfg(EMBED_MAX_SEQ_LENGTH=1024, EMBED_POOLING="mean"))
+    layout = im.collection_vector_params(client, "dense")
+    bad_len = im.verify_provenance(stored, _cfg(EMBED_MAX_SEQ_LENGTH=4096), FakeEmbed(), layout)
+    assert any("max length" in e for e in bad_len.errors)
+    bad_pool = im.verify_provenance(stored, _cfg(EMBED_MAX_SEQ_LENGTH=1024, EMBED_POOLING="cls"), FakeEmbed(), layout)
+    assert any("pooling" in e for e in bad_pool.errors)
+    # Records written before these fields existed are not rejected.
+    legacy = dict(stored)
+    legacy.pop("max_length")
+    legacy.pop("pooling")
+    check = im.verify_provenance(legacy, _cfg(EMBED_MAX_SEQ_LENGTH=4096, EMBED_POOLING="cls"), FakeEmbed(), layout)
+    assert check.ok, check.errors
 
 
 # ── Serving startup check ────────────────────────────────────────
@@ -1015,6 +1113,41 @@ def test_serving_check_legacy_sentinel_tei_vs_openai_passes(client):
                             {"embed_backend": "tei", "_provenance_sentinel": True}, layout)
     lines = im.check_serving_provenance(client, "dense", _cfg(EMBEDDING_MODE="remote"), FakeEmbed())
     assert "no embedding provenance" in lines[0]
+
+
+def test_serving_check_legacy_tei_vs_onnx_is_fatal(client):
+    layout = im.collection_vector_params(client, "dense")
+    im.write_reserved_point(client, "dense", im.PROVENANCE_POINT_ID,
+                            {"embed_backend": "tei", "_provenance_sentinel": True}, layout)
+    with pytest.raises(im.ProvenanceMismatchError, match="backend family"):
+        im.check_serving_provenance(client, "dense", _cfg(USE_TEI=False, EMBED_BACKEND="onnx"), FakeEmbed())
+
+
+def test_serving_check_full_provenance_blocks_onnx_vs_tei(client):
+    _store(client, family="onnx", cfg=_cfg(EMBED_BACKEND="onnx", USE_TEI=False))
+    with pytest.raises(im.ProvenanceMismatchError, match="backend family"):
+        im.check_serving_provenance(client, "dense", _cfg(), FakeEmbed())
+
+
+def test_serving_check_legacy_nonempty_collection_blocks_onnx(client):
+    _add_chunk(client, "dense", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "main")
+    with pytest.raises(im.ProvenanceMismatchError, match="backend family"):
+        im.check_serving_provenance(
+            client, "dense", _cfg(USE_TEI=False, EMBED_BACKEND="onnx"), FakeEmbed()
+        )
+
+
+def test_serving_check_empty_collection_allows_onnx(client):
+    lines = im.check_serving_provenance(
+        client, "dense", _cfg(USE_TEI=False, EMBED_BACKEND="onnx"), FakeEmbed()
+    )
+    assert "no embedding provenance" in lines[0]
+
+
+def test_collection_has_points(client):
+    assert not im.collection_has_points(client, "dense")
+    _add_chunk(client, "dense", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "main")
+    assert im.collection_has_points(client, "dense")
 
 
 def test_main_branch_from_state():

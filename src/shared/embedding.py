@@ -13,7 +13,10 @@ from typing import Any, Callable, List, Optional
 
 from llama_index.core.bridge.pydantic import PrivateAttr
 from llama_index.core.embeddings import BaseEmbedding
-from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+try:
+    from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+except ImportError:  # only the PyTorch backend needs it (not TEI/ONNX/OpenAI)
+    HuggingFaceEmbedding = None  # type: ignore[assignment,misc]
 
 from shared.log import log, log_warn
 
@@ -332,6 +335,8 @@ def get_embed_backend_family(cfg: Any) -> str:
         return "openai"
     if str(getattr(cfg, "EMBED_BACKEND", "") or "").lower() == "openai":
         return "openai"
+    if str(getattr(cfg, "EMBED_BACKEND", "") or "").lower() == "onnx":
+        return "onnx"
     use_tei = getattr(cfg, "USE_TEI", False)
     return "tei" if use_tei else "pytorch"
 
@@ -488,8 +493,13 @@ def check_provenance_for_indexing(
     fingerprint. Without *embed_model* only the stored fields are compared.
     Collections with only the legacy ``embed_backend`` family get the old
     family check, except that ``tei`` and ``openai`` count as compatible
-    (both are HTTP servers that can serve the same model); they are
-    backfilled with full provenance at the end of the run.
+    (both are HTTP servers that can serve the same model). ``onnx`` is not
+    compatible with ``tei``, ``pytorch`` or ``openai``. A missing backend
+    on a non-empty collection is also incompatible with ``onnx`` (ONNX did
+    not exist when those collections were built); ``tei`` / ``pytorch`` /
+    ``openai`` keep working as on master. Empty or new collections may use
+    ONNX. Compatible legacy collections are backfilled with full provenance
+    at the end of the run.
 
     Returns:
         None.  Calls ``sys.exit(1)`` on mismatch.
@@ -522,25 +532,30 @@ def check_provenance_for_indexing(
         log(f"Provenance check OK: {stored.get('model_name')}{detail}")
         return
 
+    nonempty = index_meta.collection_has_points(client, collection_name)
+    if not index_meta.families_compatible(
+        stored_backend, current_backend, collection_nonempty=nonempty
+    ):
+        shown = (
+            stored_backend
+            if stored_backend is not None
+            else "none (legacy, non-ONNX)"
+        )
+        log_error(
+            f"EMBEDDING BACKEND MISMATCH\n"
+            f"  Collection '{collection_name}' was built with: {shown}\n"
+            f"  Current config uses: {current_backend}\n"
+            f"  These produce INCOMPATIBLE vectors.\n"
+            f"  {index_meta.FIX_LINE}"
+        )
+        sys.exit(1)
+
     if stored_backend is None:
         log(
             f"No provenance found in collection '{collection_name}' "
             f"(legacy or new collection)"
         )
         return
-
-    if not index_meta.families_compatible(stored_backend, current_backend):
-        log_error(
-            f"EMBEDDING BACKEND MISMATCH\n"
-            f"  Collection '{collection_name}' was built with: {stored_backend}\n"
-            f"  Current config uses: {current_backend}\n"
-            f"  These produce INCOMPATIBLE vectors.\n"
-            f"  Options:\n"
-            f"    1. Switch config back to {stored_backend}\n"
-            f"    2. Reindex with --clear to rebuild using {current_backend}\n"
-            f"  Cannot mix vectors from different embedding engines."
-        )
-        sys.exit(1)
 
     log_warn(
         f"Collection '{collection_name}' has no full embedding provenance "
@@ -574,7 +589,7 @@ def check_provenance_for_query(client: Any, collection_name: str, cfg: Any) -> N
             f"  Collection '{collection_name}' was built with: {stored_backend}\n"
             f"  Current config uses: {current_backend}\n"
             f"  Search results may be degraded (different vector spaces).\n"
-            f"  For best results, match the config to the indexing backend."
+            f"  Fix: re-index with --clear, or switch the config back to the original backend."
         )
     else:
         log(f"Provenance check OK: collection '{stored_backend}', config '{current_backend}'")
@@ -787,7 +802,7 @@ def validate_device_config(cfg: Any) -> DeviceCheckResult:
     if resolve_embedding_mode(cfg) == "remote":
         return result  # remote endpoint: no local device to check
     use_tei = getattr(cfg, "USE_TEI", False) or (
-        str(getattr(cfg, "EMBED_BACKEND", "") or "").lower() == "openai"
+        str(getattr(cfg, "EMBED_BACKEND", "") or "").lower() in ("openai", "onnx")
     )
     use_openvino = getattr(cfg, "USE_OPENVINO_EMBEDDING", False)
     openvino_device = getattr(cfg, "OPENVINO_EMBED_DEVICE", "GPU").upper()
@@ -1096,6 +1111,12 @@ def get_embed_model(device: str | None = None, cfg: Any = None) -> BaseEmbedding
             retries=int(getattr(cfg, "EMBEDDING_REQUEST_RETRIES", TEI_TRANSIENT_RETRIES)),
         )
 
+    if str(getattr(cfg, "EMBED_BACKEND", "") or "").lower() == "onnx":
+        # In-process ONNX Runtime (fastembed): no Docker, no PyTorch.
+        from shared.onnx_embedding import onnx_embedding_from_config
+
+        return onnx_embedding_from_config(cfg)
+
     use_tei = getattr(cfg, "USE_TEI", False)
 
     if use_tei:
@@ -1184,6 +1205,12 @@ def get_embed_model(device: str | None = None, cfg: Any = None) -> BaseEmbedding
     if truncate_dim:
         kwargs["truncate_dim"] = int(truncate_dim)
 
+    if HuggingFaceEmbedding is None:
+        raise ImportError(
+            "The PyTorch embedding backend needs llama-index-embeddings-huggingface "
+            "(and sentence-transformers/torch). Install requirements/requirements.txt, "
+            'or use USE_TEI = True or EMBED_BACKEND = "onnx".'
+        )
     embed_model = HuggingFaceEmbedding(**kwargs)
     apply_configured_embed_dtype(embed_model, effective_device, cfg)
     return embed_model

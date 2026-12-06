@@ -64,6 +64,7 @@ from guard_common import (  # noqa: E402
     reset_sightings,
     write_state,
 )
+from shared.index_write_lock import EXIT_LOCKED  # noqa: E402
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
@@ -274,7 +275,16 @@ def main() -> int:
         lock.release()
     if proc is None:
         return 0
-    return proc.wait()
+    rc = proc.wait()
+    if rc == EXIT_LOCKED:
+        # Temporary: another writer holds the collection lock. The skip
+        # counter and sightings were already written in _decide (reset
+        # when we started this indexer) and are left as they are.
+        _log(
+            f"Indexer exited {EXIT_LOCKED} (collection already being indexed). "
+            "Temporary failure; retry when the other run finishes."
+        )
+    return rc
 
 
 if __name__ == "__main__":

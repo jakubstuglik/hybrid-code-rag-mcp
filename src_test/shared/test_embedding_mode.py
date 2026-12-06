@@ -237,8 +237,9 @@ def test_async_query_embedding_runs_off_loop(stub_factory):
 
 
 class _Client:
-    def __init__(self, payload):
+    def __init__(self, payload, points_count=0):
         self.payload = payload
+        self.points_count = points_count
 
     def retrieve(self, **kw):
         if self.payload is None:
@@ -246,7 +247,10 @@ class _Client:
         return [types.SimpleNamespace(id=kw["ids"][0], payload=self.payload)]
 
     def get_collection(self, **kw):
-        return types.SimpleNamespace(config=types.SimpleNamespace(metadata={}, params=None))
+        return types.SimpleNamespace(
+            config=types.SimpleNamespace(metadata={}, params=None),
+            points_count=self.points_count,
+        )
 
 
 def test_indexing_legacy_tei_collection_accepts_openai_backend():
@@ -258,6 +262,48 @@ def test_indexing_legacy_pytorch_collection_blocks_server_backend():
     client = _Client({"embed_backend": "pytorch", "_provenance_sentinel": True})
     with pytest.raises(SystemExit):
         emb.check_provenance_for_indexing(client, "c", _cfg())
+
+
+def test_indexing_legacy_tei_to_onnx_and_onnx_to_tei_are_blocked():
+    tei = _Client({"embed_backend": "tei", "_provenance_sentinel": True})
+    with pytest.raises(SystemExit):
+        emb.check_provenance_for_indexing(tei, "c", _cfg(USE_TEI=False, EMBED_BACKEND="onnx"))
+    onnx = _Client({"embed_backend": "onnx", "_provenance_sentinel": True})
+    with pytest.raises(SystemExit):
+        emb.check_provenance_for_indexing(onnx, "c", _cfg(USE_TEI=True))
+
+
+def test_indexing_legacy_same_backend_is_ok():
+    tei = _Client({"embed_backend": "tei", "_provenance_sentinel": True})
+    emb.check_provenance_for_indexing(tei, "c", _cfg(USE_TEI=True))
+    onnx = _Client({"embed_backend": "onnx", "_provenance_sentinel": True})
+    emb.check_provenance_for_indexing(onnx, "c", _cfg(USE_TEI=False, EMBED_BACKEND="onnx"))
+
+
+def test_indexing_legacy_nonempty_collection_blocks_onnx():
+    client = _Client(None, points_count=12)
+    with pytest.raises(SystemExit):
+        emb.check_provenance_for_indexing(client, "c", _cfg(USE_TEI=False, EMBED_BACKEND="onnx"))
+    empty_payload = _Client({}, points_count=3)
+    with pytest.raises(SystemExit):
+        emb.check_provenance_for_indexing(empty_payload, "c", _cfg(USE_TEI=False, EMBED_BACKEND="onnx"))
+
+
+def test_indexing_legacy_nonempty_collection_accepts_tei_and_pytorch():
+    client = _Client(None, points_count=12)
+    emb.check_provenance_for_indexing(client, "c", _cfg(USE_TEI=True))
+    emb.check_provenance_for_indexing(client, "c", _cfg(USE_TEI=False))
+
+
+def test_indexing_empty_collection_accepts_onnx():
+    emb.check_provenance_for_indexing(_Client(None, points_count=0), "c", _cfg(USE_TEI=False, EMBED_BACKEND="onnx"))
+    emb.check_provenance_for_indexing(_Client({}, points_count=0), "c", _cfg())
+
+
+def test_indexing_legacy_onnx_collection_still_blocks_openai():
+    client = _Client({"embed_backend": "onnx", "_provenance_sentinel": True})
+    with pytest.raises(SystemExit):
+        emb.check_provenance_for_indexing(client, "c", _cfg(EMBEDDING_MODE="remote"))
 
 
 def test_indexing_full_provenance_mismatch_blocks():
