@@ -40,8 +40,12 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 
 ### Fixed
 - A manifest file of a removed branch or tag overlay that holds a JSON array, `null` or
-  another non-object no longer aborts the cleanup of removed overlays; it is skipped
-  with a warning.
+  another non-object, or an object whose `branch`, `kind`, `files` or `vector_ids` has
+  a shape the cleanup cannot read (for example `"files": null`, `"files": []`,
+  `"files": {"a.py": null}`, `"vector_ids": null` or a `branch` that is an array), no
+  longer aborts the cleanup of removed overlays. It is skipped with a warning that
+  names the file and the reason, and the other overlay manifests are still processed,
+  whatever order they are found in.
 - Two Qdrant "collection not found" checks in `index_rag.py` (manifest regeneration and
   the refresh run) now use the same matching as the other readers
   (`is_not_found_error`). An error counts as a missing collection when its HTTP status
