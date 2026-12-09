@@ -1,7 +1,7 @@
 # rag_mcp.py
 """MCP server for RAG search. Tool name, description, and server name
 are driven by config values (MCP_TOOL_NAME, MCP_TOOL_DESCRIPTION,
-MCP_SERVER_NAME, MCP_HOST, MCP_PORT)."""
+MCP_SERVER_NAME, MCP_HOST, MCP_PORT, MCP_ALLOWED_HOSTS, MCP_ALLOWED_ORIGINS)."""
 
 import os
 import sys
@@ -23,7 +23,7 @@ for _p in (_root, _here):
 
 
 import config_loader  # noqa: E402  # sys.path is set up above
-from shared.log import configure as log_configure, log, log_error, log_debug  # noqa: E402  # sys.path is set up above
+from shared.log import configure as log_configure, log, log_error, log_warn, log_debug  # noqa: E402  # sys.path is set up above
 from shared.qdrant_client import get_qdrant_client  # noqa: E402  # sys.path is set up above
 from shared.docker_utils import ensure_qdrant_running, ensure_tei_running  # noqa: E402  # sys.path is set up above
 from shared.index_meta import ProvenanceMismatchError  # noqa: E402  # sys.path is set up above
@@ -48,6 +48,80 @@ SERVER_INSTRUCTIONS = (
     "Write search queries in English; paste quotes in other languages and "
     "identifiers verbatim."
 )
+
+
+# Bind addresses for which FastMCP (mcp 1.26) switches DNS rebinding protection
+# on by itself. Any other address, 0.0.0.0 included, is unchecked unless
+# MCP_ALLOWED_HOSTS is set.
+SDK_PROTECTED_BIND_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def _config_str_list(config, name: str) -> list[str]:
+    """Read an optional list-of-strings setting; unset, ``[]`` and blanks give ``[]``.
+
+    A bare string counts as one entry (not as a list of characters). Anything
+    that is not a string or a list/tuple/set of strings is a config error:
+    ignoring a malformed allowlist would silently leave the server unchecked.
+    """
+    value = getattr(config, name, None)
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple, set, frozenset)):
+        raise ValueError(f"{name} must be a list of strings, got {type(value).__name__}")
+    items: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise ValueError(f"{name} must contain only strings, got {item!r}")
+        if item.strip():
+            items.append(item.strip())
+    return items
+
+
+def build_transport_security(config):
+    """``TransportSecuritySettings`` for FastMCP, or ``None`` when no allowlist is set.
+
+    ``MCP_ALLOWED_HOSTS`` (list of Host header values) turns the SDK's Host and
+    Origin check on for any bind address. ``MCP_ALLOWED_ORIGINS`` lists the
+    allowed Origin header values. ``None`` leaves the SDK default: the check
+    is on for 127.0.0.1 / localhost / ::1 and off for every other address.
+    """
+    hosts = _config_str_list(config, "MCP_ALLOWED_HOSTS")
+    if not hosts:
+        return None
+    origins = _config_str_list(config, "MCP_ALLOWED_ORIGINS")
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=hosts,
+        allowed_origins=origins,
+    )
+
+
+def transport_security_warnings(config, host: str, transport: str, security) -> list[str]:
+    """Startup warnings about a Host/Origin check that is not in effect.
+
+    Only the HTTP transport has Host and Origin headers; stdio gets none.
+    """
+    if transport != "streamable-http":
+        return []
+    messages: list[str] = []
+    if security is None:
+        if _config_str_list(config, "MCP_ALLOWED_ORIGINS"):
+            messages.append(
+                "[MCP] MCP_ALLOWED_ORIGINS is ignored because MCP_ALLOWED_HOSTS is not set."
+            )
+        if host not in SDK_PROTECTED_BIND_HOSTS:
+            messages.append(
+                f"[MCP] The HTTP transport listens on {host} and MCP_ALLOWED_HOSTS is not "
+                "set, so the Host and Origin headers are not checked (no protection against "
+                "DNS rebinding). Set MCP_ALLOWED_HOSTS (for example "
+                '["localhost:*", "127.0.0.1:*"]) or bind MCP_HOST to 127.0.0.1. '
+                "See docs/mcp-server.md."
+            )
+    return messages
 
 
 def _fatal_provenance(config, exc: Exception, *, hard: bool = False) -> None:
@@ -149,12 +223,26 @@ def main():
         config, "MCP_TOOL_DESCRIPTION", "Search your codebase for relevant context."
     )
 
+    try:
+        transport_security = build_transport_security(config)
+    except ValueError as exc:
+        log_error(f"[MCP] ERROR: {exc}")
+        sys.exit(1)
+    for message in transport_security_warnings(config, host, args.transport, transport_security):
+        log_warn(message)
+    if transport_security is not None and args.transport == "streamable-http":
+        log(
+            f"[MCP] Host check on: {len(transport_security.allowed_hosts)} allowed host(s), "
+            f"{len(transport_security.allowed_origins)} allowed origin(s)"
+        )
+
     mcp = FastMCP(
         server_name,
         instructions=SERVER_INSTRUCTIONS,
         host=host,
         port=port,
         json_response=True,
+        transport_security=transport_security,
     )
 
     _index = None

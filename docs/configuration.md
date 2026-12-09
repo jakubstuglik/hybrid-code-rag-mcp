@@ -238,6 +238,8 @@ variable yourself for a Qdrant you run outside this tool.
 | `MCP_HOST` | `"0.0.0.0"` | Bind address for HTTP transport. |
 | `MCP_INDEX_STATE_TOOL_NAME` | `"get_index_state"` | Name of the second tool, which reports the indexed commit, overlays and freshness. |
 | `MCP_PORT` | `8123` | Server port. |
+| `MCP_ALLOWED_HOSTS` | `None` (unset) | HTTP transport only. List of accepted `Host` header values, for example `["localhost:*", "127.0.0.1:*"]`. When set and not empty, the server answers any other `Host` with HTTP 421, for every bind address. Unset or `[]` keeps the default: checked for `127.0.0.1`, `localhost` and `::1`, not checked for other addresses such as `0.0.0.0` (a warning is logged at start-up). See [Host and Origin check](mcp-server.md#host-and-origin-check-http-transport). |
+| `MCP_ALLOWED_ORIGINS` | `None` (unset) | HTTP transport only; used only together with `MCP_ALLOWED_HOSTS`. List of accepted `Origin` header values, for example `["http://localhost:*"]`. A request without an `Origin` header (most MCP clients) is accepted; one with another `Origin` gets HTTP 403. |
 
 ### Embedding Model
 

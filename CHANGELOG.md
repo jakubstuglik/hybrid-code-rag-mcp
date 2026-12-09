@@ -28,9 +28,34 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 ## [Unreleased]
 
 ### Added
+- `MCP_ALLOWED_HOSTS` and `MCP_ALLOWED_ORIGINS` (both unset by default) switch on the
+  MCP SDK's `Host` / `Origin` check of the HTTP transport for any `MCP_HOST`, including
+  `0.0.0.0`, as protection against DNS rebinding (MCP SEP-3609). A wrong `Host` gets
+  HTTP 421, a wrong `Origin` HTTP 403. With the settings unset nothing changes, except
+  that an HTTP server bound to a non-loopback address now logs one start-up warning.
+  See [docs/mcp-server.md](docs/mcp-server.md#host-and-origin-check-http-transport).
 - `HCR_DEBUG` set to `1`, `true`, `yes` or `on` (case-insensitive) prints `[DEBUG]`
   lines with tracebacks for failures that the indexer, the MCP server and the
   launcher otherwise swallow. Off by default.
+
+### Fixed
+- A manifest file of a removed branch or tag overlay that holds a JSON array, `null` or
+  another non-object, or an object whose `branch`, `kind`, `files` or `vector_ids` has
+  a shape the cleanup cannot read (for example `"files": null`, `"files": []`,
+  `"files": {"a.py": null}`, `"vector_ids": null` or a `branch` that is an array), no
+  longer aborts the cleanup of removed overlays. It is skipped with a warning that
+  names the file and the reason, and the other overlay manifests are still processed,
+  whatever order they are found in.
+- Two Qdrant "collection not found" checks in `index_rag.py` (manifest regeneration and
+  the refresh run) now use the same matching as the other readers
+  (`is_not_found_error`). An error counts as a missing collection when its HTTP status
+  is 404 (or it carries no status) and its text contains the word "collection"
+  together with one of "not found", "doesn't exist", "does not exist" or "not_found".
+  The status line of an HTTP 404 response already contains the reason phrase
+  "Not Found", so every 404 whose text also contains "collection" matches, for example
+  a 404 "Cannot GET /collections/c". A 404 that does not mention a collection, and a
+  response with any other status, is raised instead of being mistaken for a missing
+  collection.
 
 ### Changed
 - `config.py` no longer imports `Path` (it was unused). A private config that does

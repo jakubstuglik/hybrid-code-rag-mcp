@@ -34,6 +34,7 @@ os.environ["TORCHVISION_DISABLE_META_REGISTRATIONS"] = "1"
 import config_loader  # noqa: E402  # needs sys.path and env var set above
 from config_loader import resolve_source_entries  # noqa: E402  # needs sys.path and env var set above
 from shared.log import log, log_raw, log_error, log_warn, log_debug  # noqa: E402  # needs sys.path and env var set above
+from shared.qdrant_errors import is_not_found_error  # noqa: E402  # needs sys.path and env var set above
 from shared.version import __version__ as HCR_VERSION  # noqa: E402  # needs sys.path and env var set above
 from shared.embedding import (  # noqa: E402  # needs sys.path and env var set above
     get_embed_model,
@@ -338,7 +339,7 @@ def regenerate_manifest_qdrant():
                 with_vectors=False,
             )
         except UnexpectedResponse as exc:
-            if "doesn't exist" in str(exc) or "Not found" in str(exc):
+            if is_not_found_error(exc):
                 log(f"Collection '{config.COLLECTION_NAME}' not found.")
                 save_manifest(manifest)
                 return
@@ -2129,6 +2130,51 @@ def _main_branch_labels() -> set[str]:
         return set()
 
 
+def _stale_overlay_shape_problem(branch_data: dict) -> str | None:
+    """Why a stale overlay manifest cannot be processed, or ``None`` when it can.
+
+    Checks only the fields ``_cleanup_stale_branches`` reads once it has decided
+    that the overlay is stale (``branch``, ``kind``, ``files`` and each file
+    entry's ``vector_ids``). A missing field keeps the default the cleanup has
+    always used, and any value the cleanup handled before is accepted here, so
+    well-formed manifests are unaffected.
+    """
+    branch_name = branch_data.get("branch", "")
+    try:
+        hash(branch_name)
+    except TypeError:
+        return (
+            f'"branch" is {type(branch_name).__name__}, '
+            "which cannot be used as an overlay label"
+        )
+
+    kind = branch_data.get("kind")
+    if kind and not isinstance(kind, str):
+        return f'"kind" is {type(kind).__name__}, expected a string'
+
+    files = branch_data.get("files", {})
+    if not isinstance(files, dict):
+        return f'"files" is {type(files).__name__}, expected an object'
+
+    for file_key, file_entry in files.items():
+        if not isinstance(file_entry, dict):
+            return (
+                f'file entry {file_key!r} in "files" is '
+                f"{type(file_entry).__name__}, expected an object"
+            )
+        if "vector_ids" not in file_entry:
+            continue
+        vector_ids = file_entry["vector_ids"]
+        try:
+            iter(vector_ids)
+        except TypeError:
+            return (
+                f'"vector_ids" of file entry {file_key!r} is '
+                f"{type(vector_ids).__name__}, expected a list"
+            )
+    return None
+
+
 def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
     """Remove branch and tag overlays no longer in config from Qdrant and disk.
 
@@ -2156,6 +2202,14 @@ def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
             log_warn(f"Skipping unreadable branch manifest {manifest_file}: {err}")
             continue
 
+        if not isinstance(branch_data, dict):
+            # Valid JSON of the wrong shape (array, null, number, string).
+            log_warn(
+                f"Skipping branch manifest {manifest_file}: expected a JSON object, "
+                f"got {type(branch_data).__name__}"
+            )
+            continue
+
         branch_name = branch_data.get("branch", "")
         if not branch_name:
             continue
@@ -2164,6 +2218,13 @@ def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
         is_configured = any(branch_name == fb for _, fb in configured_branches)
 
         if is_configured:
+            continue
+
+        # A malformed manifest is skipped on its own, so it cannot abort the
+        # cleanup of the other overlays (whatever order glob returns them in).
+        problem = _stale_overlay_shape_problem(branch_data)
+        if problem:
+            log_warn(f"Skipping branch manifest {manifest_file}: {problem}")
             continue
 
         kind = overlay_kind_from_manifest(branch_data)
@@ -2753,7 +2814,7 @@ def _perform_refresh_qdrant_impl(
             client, config.COLLECTION_NAME, config, embed_model=embed_model
         )
     except UnexpectedResponse as exc:
-        if "doesn't exist" in str(exc) or "Not found" in str(exc):
+        if is_not_found_error(exc):
             dim = get_embedding_dim()
             if indexing_mode in ("hybrid", "sparse"):
                 # Create collection with named dense + sparse vectors
