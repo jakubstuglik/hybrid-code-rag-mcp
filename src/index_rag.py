@@ -2157,6 +2157,14 @@ def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
             log_warn(f"Skipping unreadable branch manifest {manifest_file}: {err}")
             continue
 
+        if not isinstance(branch_data, dict):
+            # Valid JSON of the wrong shape (array, null, number, string).
+            log_warn(
+                f"Skipping branch manifest {manifest_file}: expected a JSON object, "
+                f"got {type(branch_data).__name__}"
+            )
+            continue
+
         branch_name = branch_data.get("branch", "")
         if not branch_name:
             continue
