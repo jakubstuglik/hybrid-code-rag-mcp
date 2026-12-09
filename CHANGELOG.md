@@ -27,6 +27,8 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-09
+
 ### Added
 - `MCP_ALLOWED_HOSTS` and `MCP_ALLOWED_ORIGINS` (both unset by default) switch on the
   MCP SDK's `Host` / `Origin` check of the HTTP transport for any `MCP_HOST`, including
@@ -971,7 +973,8 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 - Qdrant backend with hybrid dense + sparse (BM25-style) search, incremental
   refresh driven by a manifest, path mapping and path excludes.
 
-[Unreleased]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.23.0...v0.24.0
