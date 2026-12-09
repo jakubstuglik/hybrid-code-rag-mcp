@@ -34,6 +34,7 @@ os.environ["TORCHVISION_DISABLE_META_REGISTRATIONS"] = "1"
 import config_loader  # noqa: E402  # needs sys.path and env var set above
 from config_loader import resolve_source_entries  # noqa: E402  # needs sys.path and env var set above
 from shared.log import log, log_raw, log_error, log_warn, log_debug  # noqa: E402  # needs sys.path and env var set above
+from shared.qdrant_errors import is_not_found_error  # noqa: E402  # needs sys.path and env var set above
 from shared.version import __version__ as HCR_VERSION  # noqa: E402  # needs sys.path and env var set above
 from shared.embedding import (  # noqa: E402  # needs sys.path and env var set above
     get_embed_model,
@@ -338,7 +339,7 @@ def regenerate_manifest_qdrant():
                 with_vectors=False,
             )
         except UnexpectedResponse as exc:
-            if "doesn't exist" in str(exc) or "Not found" in str(exc):
+            if is_not_found_error(exc):
                 log(f"Collection '{config.COLLECTION_NAME}' not found.")
                 save_manifest(manifest)
                 return
@@ -2753,7 +2754,7 @@ def _perform_refresh_qdrant_impl(
             client, config.COLLECTION_NAME, config, embed_model=embed_model
         )
     except UnexpectedResponse as exc:
-        if "doesn't exist" in str(exc) or "Not found" in str(exc):
+        if is_not_found_error(exc):
             dim = get_embedding_dim()
             if indexing_mode in ("hybrid", "sparse"):
                 # Create collection with named dense + sparse vectors
