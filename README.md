@@ -420,7 +420,7 @@ grok mcp add --transport http my-project-rag http://localhost:8125/mcp      # Gr
 }
 ```
 
-The HTTP transport binds to `MCP_HOST`, which defaults to `0.0.0.0`. Set `MCP_HOST = "127.0.0.1"` in the project config if the server should not be reachable from other machines. More examples (OpenCode with paths relative to the git root, the self-index server) are in [docs/mcp-server.md](docs/mcp-server.md).
+The HTTP transport binds to `MCP_HOST`, which defaults to `0.0.0.0`. Set `MCP_HOST = "127.0.0.1"` in the project config if the server should not be reachable from other machines. Whatever the bind address, `MCP_ALLOWED_HOSTS` (optionally with `MCP_ALLOWED_ORIGINS`) makes the server reject requests whose `Host` or `Origin` header is not on the list, which blocks DNS rebinding; without it a server bound to a non-loopback address checks neither header and logs a warning at start-up. Details: [Host and Origin check](docs/mcp-server.md#host-and-origin-check-http-transport). More examples (OpenCode with paths relative to the git root, the self-index server) are in [docs/mcp-server.md](docs/mcp-server.md).
 
 ### MCP tools
 

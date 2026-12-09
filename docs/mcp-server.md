@@ -111,6 +111,65 @@ startup_timeout_sec = 180
 
 `startup_timeout_sec` defaults to 30 seconds; the first start can take longer because the Qdrant and TEI containers may have to be created. `grok mcp doctor <name>` diagnoses a server that does not connect, and stderr of stdio servers is captured under `~/.grok/logs/mcp/`.
 
+## Host and Origin check (HTTP transport)
+
+A web page can make a browser send requests to a local server under an
+attacker's DNS name (DNS rebinding). Rejecting requests whose `Host` or
+`Origin` header is not expected stops that. The MCP specification
+discussion (SEP-3609) asks Streamable HTTP servers to do this; the check
+itself is done by the MCP Python SDK (pinned in `requirements`), which this
+server configures.
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `MCP_ALLOWED_HOSTS` | unset | List of accepted `Host` header values. When set and not empty, the check is on for **every** bind address, `0.0.0.0` included. |
+| `MCP_ALLOWED_ORIGINS` | unset | List of accepted `Origin` header values. Only used together with `MCP_ALLOWED_HOSTS`. |
+
+```python
+MCP_HOST = "0.0.0.0"
+MCP_PORT = 8123
+MCP_ALLOWED_HOSTS = ["localhost:*", "127.0.0.1:*", "[::1]:*", "rag.example.test"]
+MCP_ALLOWED_ORIGINS = ["http://localhost:*"]   # optional
+```
+
+How the SDK (mcp 1.26) applies the lists:
+
+- A request with a `Host` header that is not on the list gets **HTTP 421**;
+  an `Origin` header that is not on the list gets **HTTP 403**. The server
+  does not use 403 for a wrong `Host`.
+- `Host` values are compared as exact, case-sensitive strings. Clients send
+  the port in `Host` unless it is the default of the scheme (80, 443), so
+  list `rag.example.test:8123` for a non-default port and `rag.example.test`
+  for a default one. IPv6 literals are written `[::1]:8123`.
+- `name:*` accepts `name` with any explicit port (`localhost:*` accepts
+  `localhost:8123`). It does not accept a `Host` header without a port, so
+  add the bare name too if a client may send one.
+- A request **without** an `Origin` header is accepted. Most MCP clients
+  (CLI tools, IDE extensions) do not send `Origin`; browsers do. A browser
+  request is accepted only when its `Origin` is on `MCP_ALLOWED_ORIGINS`
+  (same exact or `scheme://name:*` form), so with `MCP_ALLOWED_ORIGINS`
+  empty every browser request gets 403.
+- The list **replaces** the SDK default. A server bound to `127.0.0.1`
+  accepts `localhost:*`, `127.0.0.1:*` and `[::1]:*` when the setting is
+  unset; once you set `MCP_ALLOWED_HOSTS`, list those entries yourself if
+  clients still use them.
+- Invalid values (not a list of strings) stop the server at start-up with an
+  error. A bare string counts as a list with one entry.
+
+When `MCP_ALLOWED_HOSTS` is unset the behaviour is the same as before: the SDK
+checks only the bind addresses `127.0.0.1`, `localhost` and `::1`. A server
+that listens on any other address (the default `0.0.0.0` included) with the
+HTTP transport logs one warning at start-up and checks nothing. The stdio
+transport has no `Host` or `Origin` and never warns.
+
+This is not authentication: a client that sends an allowed `Host` is served.
+Keep the server on a trusted network or behind a reverse proxy that
+authenticates.
+
+With the installable front end (`hybrid-code-rag-mcp serve --transport
+streamable-http`), put the settings in `repos/<name>/overrides.py`; the
+generated `config.py` binds `127.0.0.1` and stays unchanged.
+
 ## Centralized serving
 
 One indexer can write to a shared Qdrant while one or more MCP servers on
@@ -144,6 +203,7 @@ MODEL_NAME = "jinaai/jina-embeddings-v2-base-code"
 EMBEDDING_QUANT = "fp16"
 MCP_HOST = "0.0.0.0"
 MCP_PORT = 8123
+MCP_ALLOWED_HOSTS = ["rag.internal.example", "rag.internal.example:8123"]  # see "Host and Origin check"
 ```
 
 ### What the indexer publishes

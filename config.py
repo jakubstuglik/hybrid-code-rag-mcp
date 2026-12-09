@@ -123,6 +123,14 @@ MCP_INDEX_STATE_TOOL_DESCRIPTION = (
 )
 MCP_HOST = "0.0.0.0"
 MCP_PORT = 8123
+# Host / Origin check of the HTTP transport (protection against DNS rebinding).
+# Unset (default): the MCP SDK checks only when MCP_HOST is 127.0.0.1, localhost
+# or ::1; with 0.0.0.0 nothing is checked and a warning is logged at start-up.
+# Set MCP_ALLOWED_HOSTS to check for any MCP_HOST: a wrong Host gets HTTP 421, a
+# wrong Origin HTTP 403. Values match exactly; "name:*" matches any port; a
+# request without an Origin header is accepted. See docs/mcp-server.md.
+# MCP_ALLOWED_HOSTS = ["localhost:*", "127.0.0.1:*", "[::1]:*"]
+# MCP_ALLOWED_ORIGINS = ["http://localhost:*", "http://127.0.0.1:*"]
 
 
 # ════════════════════════════════════════════════════════════════════

@@ -360,7 +360,8 @@ def serve(name: Optional[str] = typer.Argument(None, help="Repository name."),
     r = _require_repo(name)
     ensure_services(s)
     cfg = configgen.write_config(s, r)
-    # HTTP port/host: set MCP_PORT / MCP_HOST in overrides.py next to the generated config.
+    # HTTP port/host and the Host/Origin check: set MCP_PORT / MCP_HOST /
+    # MCP_ALLOWED_HOSTS / MCP_ALLOWED_ORIGINS in overrides.py next to the generated config.
     rc = engine.run_passthrough(engine.server_cmd(cfg, transport, lazy), engine.child_env(paths.home()))
     raise typer.Exit(rc)
 

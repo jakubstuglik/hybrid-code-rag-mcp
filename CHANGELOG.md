@@ -28,9 +28,24 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 ## [Unreleased]
 
 ### Added
+- `MCP_ALLOWED_HOSTS` and `MCP_ALLOWED_ORIGINS` (both unset by default) switch on the
+  MCP SDK's `Host` / `Origin` check of the HTTP transport for any `MCP_HOST`, including
+  `0.0.0.0`, as protection against DNS rebinding (MCP SEP-3609). A wrong `Host` gets
+  HTTP 421, a wrong `Origin` HTTP 403. With the settings unset nothing changes, except
+  that an HTTP server bound to a non-loopback address now logs one start-up warning.
+  See [docs/mcp-server.md](docs/mcp-server.md#host-and-origin-check-http-transport).
 - `HCR_DEBUG` set to `1`, `true`, `yes` or `on` (case-insensitive) prints `[DEBUG]`
   lines with tracebacks for failures that the indexer, the MCP server and the
   launcher otherwise swallow. Off by default.
+
+### Fixed
+- A manifest file of a removed branch or tag overlay that holds a JSON array, `null` or
+  another non-object no longer aborts the cleanup of removed overlays; it is skipped
+  with a warning.
+- Two Qdrant "collection not found" checks in `index_rag.py` (manifest regeneration and
+  the refresh run) now use the same matching as the other readers: a 404 that names a
+  missing collection. A bare 404 page or another error is raised instead of being
+  mistaken for a missing collection.
 
 ### Changed
 - `config.py` no longer imports `Path` (it was unused). A private config that does

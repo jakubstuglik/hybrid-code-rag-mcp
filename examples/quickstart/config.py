@@ -131,6 +131,10 @@ else:
 MCP_INDEX_STATE_TOOL_NAME = "get_quickstart_index_state"
 MCP_PORT = 8125
 MCP_HOST = "0.0.0.0"
+# The container must listen on 0.0.0.0 for the published port to work, so the
+# server logs a start-up warning that Host/Origin are not checked. To check
+# them, set MCP_ALLOWED_HOSTS (see docs/mcp-server.md), for example:
+# MCP_ALLOWED_HOSTS = ["localhost:*", "127.0.0.1:*"]
 
 # Optional repo-only overlay (SOURCE_DIRS and MCP identity keys).
 # Loaded from HCR_REPO_CONFIG, which the repo-config Compose overlay sets
