@@ -43,9 +43,15 @@ effect after restarting the MCP server. Detailed upgrade tables live in
   another non-object no longer aborts the cleanup of removed overlays; it is skipped
   with a warning.
 - Two Qdrant "collection not found" checks in `index_rag.py` (manifest regeneration and
-  the refresh run) now use the same matching as the other readers: a 404 that names a
-  missing collection. A bare 404 page or another error is raised instead of being
-  mistaken for a missing collection.
+  the refresh run) now use the same matching as the other readers
+  (`is_not_found_error`). An error counts as a missing collection when its HTTP status
+  is 404 (or it carries no status) and its text contains the word "collection"
+  together with one of "not found", "doesn't exist", "does not exist" or "not_found".
+  The status line of an HTTP 404 response already contains the reason phrase
+  "Not Found", so every 404 whose text also contains "collection" matches, for example
+  a 404 "Cannot GET /collections/c". A 404 that does not mention a collection, and a
+  response with any other status, is raised instead of being mistaken for a missing
+  collection.
 
 ### Changed
 - `config.py` no longer imports `Path` (it was unused). A private config that does
