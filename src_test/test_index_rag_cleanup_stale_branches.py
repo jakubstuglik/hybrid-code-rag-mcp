@@ -1,17 +1,23 @@
 # Copyright 2025-2026 Jakub Stuglik
 # SPDX-License-Identifier: Apache-2.0
 
-"""``_cleanup_stale_branches`` skips overlay manifests of the wrong shape.
+"""``_cleanup_stale_branches`` and corrupted overlay manifests.
 
 A manifest file that parses but is an array, ``null``, a number or a string
 used to abort the whole cleanup with ``AttributeError`` on ``.get``. A JSON
 object can be malformed one level down as well: ``"files": null``,
 ``"files": []``, a file entry that is ``null``, ``"vector_ids": null`` or a
-``branch`` that is an array (unhashable). Every such manifest is now skipped
-with a warning that names the file and the reason, like an unreadable file,
-and the other overlay manifests are still processed, whatever order ``glob``
-returns them in. The real function runs against a temporary index folder;
-Qdrant is faked.
+``branch`` that is an array (unhashable). A corrupted manifest whose ``branch``
+label is ambiguous (unreadable JSON, non-object root, missing, non-string or
+empty ``branch``) is kept with one warning and zero Qdrant calls; a corrupted
+manifest of a still-configured overlay or of a main-branch label is kept the
+same way. A corrupted manifest of a stale overlay whose ``branch`` label is
+unambiguous is purged: its points are deleted with the label-only
+``branch ==`` filter (the manifest's own ``files``/``vector_ids`` are never
+read) and the file is removed only after the delete succeeds; a failed delete
+keeps the file untouched. The other overlay manifests are still processed,
+whatever order ``glob`` returns them in. The real function runs against a
+temporary index folder; Qdrant is faked.
 """
 
 from __future__ import annotations
@@ -21,6 +27,7 @@ import types
 from pathlib import Path
 
 import pytest
+from qdrant_client import models
 
 from src_test._index_rag_loader import FakeQdrantClient, load_index_rag, make_fake_config
 
@@ -50,6 +57,28 @@ def _write(index: Path, name: str, content: str) -> Path:
 
 def _overlay(branch: str, ids: list[str]) -> str:
     return json.dumps({"branch": branch, "files": {"a.py": {"vector_ids": ids}}})
+
+
+def _ambiguous(data: dict) -> bool:
+    """True when the manifest's ``branch`` is not an unambiguous label.
+
+    Unambiguous means a non-empty string, exactly what cleanup uses for the
+    Qdrant filter; everything else (missing, null, bool, int, list, dict,
+    empty or whitespace-only) is ambiguous and must never drive a delete.
+    """
+    branch = data.get("branch")
+    return not (isinstance(branch, str) and branch.strip())
+
+
+def _assert_label_only_filter(call: dict, label: str) -> None:
+    """The selector is a single ``branch == label`` filter and nothing else."""
+    selector = call["points_selector"]
+    assert isinstance(selector, models.Filter)  # not a PointIdsList
+    assert len(selector.must) == 1
+    assert selector.must[0].key == "branch"
+    assert selector.must[0].match.value == label
+    assert not selector.should
+    assert not selector.must_not
 
 
 WRONG_SHAPES = [
@@ -168,15 +197,35 @@ def _in_glob_order(env, monkeypatch, paths: list[Path]) -> list[Path]:
 
 
 class TestMalformedObjectFields:
-    @pytest.mark.parametrize(("data", "reason"), MALFORMED_OBJECTS)
-    def test_malformed_object_is_skipped_with_a_warning(self, env, data, reason):
+    @pytest.mark.parametrize(
+        ("data", "reason"), [p for p in MALFORMED_OBJECTS if _ambiguous(p.values[0])]
+    )
+    def test_malformed_object_with_ambiguous_branch_is_kept(self, env, data, reason):
         bad = _write(env.index, "bad", json.dumps(data))
         env.mod._cleanup_stale_branches(set())
-        assert bad.exists()  # kept: nothing was deleted from disk or Qdrant
+        assert bad.exists()  # kept: ambiguous label, nothing deleted from disk or Qdrant
         assert env.client.delete_calls == []
         assert len(env.warnings) == 1
         assert env.warnings[0].startswith(f"Skipping branch manifest {bad}: ")
         assert reason in env.warnings[0]
+        assert "ambiguous label" in env.warnings[0]
+
+    @pytest.mark.parametrize(
+        ("data", "reason"), [p for p in MALFORMED_OBJECTS if not _ambiguous(p.values[0])]
+    )
+    def test_malformed_object_with_stale_label_is_purged_and_removed(self, env, data, reason):
+        bad = _write(env.index, "bad", json.dumps(data))
+        env.mod._cleanup_stale_branches(set())
+        assert not bad.exists()
+        # Exactly one delete: the label-only filter for this manifest's label;
+        # the corrupt files/vector_ids were never read into a point-id batch.
+        assert len(env.client.delete_calls) == 1
+        _assert_label_only_filter(env.client.delete_calls[0], "bad")
+        assert len(env.warnings) == 1
+        assert str(bad) in env.warnings[0]
+        assert reason in env.warnings[0]
+        assert "'bad'" in env.warnings[0]  # the label is named in quotes
+        assert "skip" not in env.warnings[0].lower()  # not described as skipped
 
     @pytest.mark.parametrize(("data", "reason"), MALFORMED_OBJECTS)
     @pytest.mark.parametrize("bad_first", [True, False], ids=["bad-first", "good-first"])
@@ -188,12 +237,20 @@ class TestMalformedObjectFields:
         env.mod._cleanup_stale_branches(set())
         assert seen == order
         assert not good.exists()
-        assert bad.exists()
+        # Ambiguous label: kept. Stale unambiguous label: purged and removed.
+        assert bad.exists() == _ambiguous(data)
+        # The good manifest always gets its point-id batch plus label sweep;
+        # a purged corrupt manifest adds its own label-filter delete.
+        expected = 2 if _ambiguous(data) else 3
+        assert len(env.client.delete_calls) == expected
+        id_batches = [
+            c["points_selector"]
+            for c in env.client.delete_calls
+            if not isinstance(c["points_selector"], models.Filter)
+        ]
+        assert [list(sel.points) for sel in id_batches] == [["id1", "id2"]]
         assert len(env.warnings) == 1
         assert str(bad) in env.warnings[0] and reason in env.warnings[0]
-        # ids first, then the label sweep for a non-main branch
-        assert len(env.client.delete_calls) == 2
-        assert list(env.client.delete_calls[0]["points_selector"].points) == ["id1", "id2"]
 
     @pytest.mark.parametrize("bad_first", [True, False], ids=["bad-first", "good-first"])
     def test_all_malformed_shapes_mixed_with_two_good_manifests(self, env, monkeypatch, bad_first):
@@ -207,20 +264,35 @@ class TestMalformedObjectFields:
         _in_glob_order(env, monkeypatch, order)
         env.mod._cleanup_stale_branches(set())
         assert not good1.exists() and not good2.exists()
-        assert all(b.exists() for b in bad)
+        # Ambiguous-label manifests are kept; stale unambiguous ones are purged.
+        for path, param in zip(bad, MALFORMED_OBJECTS):
+            assert path.exists() == _ambiguous(param.values[0])
+        # One warning per corrupt manifest (skip or purge), none for the good ones.
         assert len(env.warnings) == len(bad)
         assert all(any(str(b) in w for w in env.warnings) for b in bad)
+        # Two good manifests (ids batch + label sweep each) plus one purge
+        # per corrupt manifest with an unambiguous label.
+        expected = 4 + sum(1 for p in MALFORMED_OBJECTS if not _ambiguous(p.values[0]))
+        assert len(env.client.delete_calls) == expected
 
-    def test_non_object_and_malformed_object_are_both_skipped(self, env, monkeypatch):
+    def test_non_object_root_is_kept_while_a_stale_malformed_object_is_purged(
+        self, env, monkeypatch
+    ):
         array = _write(env.index, "a_array", "[1, 2]")
         files_null = _write(env.index, "b_files_null", json.dumps({"branch": "bad", "files": None}))
         good = _write(env.index, "c_good", _overlay("gone", ["x"]))
         _in_glob_order(env, monkeypatch, [array, files_null, good])
         env.mod._cleanup_stale_branches(set())
-        assert array.exists() and files_null.exists() and not good.exists()
+        assert array.exists()  # ambiguous label: kept
+        assert not files_null.exists()  # stale unambiguous label: purged and removed
+        assert not good.exists()
         assert len(env.warnings) == 2
         assert "expected a JSON object, got list" in env.warnings[0]
-        assert '"files" is NoneType' in env.warnings[1]
+        assert '"files" is NoneType' in env.warnings[1] and "'bad'" in env.warnings[1]
+        # Purge filter first, then the good manifest's ids batch and label sweep.
+        assert len(env.client.delete_calls) == 3
+        _assert_label_only_filter(env.client.delete_calls[0], "bad")
+        assert list(env.client.delete_calls[1]["points_selector"].points) == ["x"]
 
     def test_configured_overlay_with_malformed_files_warns_and_is_kept(self, env):
         kept = _write(env.index, "kept", json.dumps({"branch": "feature/keep", "files": None}))
@@ -228,6 +300,7 @@ class TestMalformedObjectFields:
         assert kept.exists()
         assert len(env.warnings) == 1
         assert str(kept) in env.warnings[0] and '"files" is NoneType' in env.warnings[0]
+        assert "still configured" in env.warnings[0]
         assert env.client.delete_calls == []
 
 
@@ -267,15 +340,128 @@ OTHER_BAD_FIELDS = [
 
 
 class TestOtherMalformedFields:
-    @pytest.mark.parametrize(("data", "reason"), OTHER_BAD_FIELDS)
-    def test_other_crashing_shapes_are_skipped_too(self, env, monkeypatch, data, reason):
+    @pytest.mark.parametrize(
+        ("data", "reason"), [p for p in OTHER_BAD_FIELDS if _ambiguous(p.values[0])]
+    )
+    def test_ambiguous_shapes_are_kept_with_zero_qdrant_calls(self, env, monkeypatch, data, reason):
         bad = _write(env.index, "a_bad", json.dumps(data))
         good = _write(env.index, "b_good", _overlay("gone", ["x"]))
         _in_glob_order(env, monkeypatch, [bad, good])
         env.mod._cleanup_stale_branches(set())
         assert bad.exists() and not good.exists()
+        # Only the good manifest reaches Qdrant: its ids batch and label sweep.
+        assert len(env.client.delete_calls) == 2
         assert len(env.warnings) == 1
         assert str(bad) in env.warnings[0] and reason in env.warnings[0]
+
+    @pytest.mark.parametrize(
+        ("data", "reason"), [p for p in OTHER_BAD_FIELDS if not _ambiguous(p.values[0])]
+    )
+    def test_stale_shapes_are_purged_with_their_label_filter(self, env, data, reason):
+        bad = _write(env.index, "a_bad", json.dumps(data))
+        env.mod._cleanup_stale_branches(set())
+        assert not bad.exists()
+        # Exactly one delete: the label-only filter for this manifest's label.
+        assert len(env.client.delete_calls) == 1
+        _assert_label_only_filter(env.client.delete_calls[0], "bad")
+        assert len(env.warnings) == 1
+        assert str(bad) in env.warnings[0] and reason in env.warnings[0]
+        assert "'bad'" in env.warnings[0]
+        assert "skip" not in env.warnings[0].lower()  # not described as skipped
+
+
+class TestCorruptedStaleManifestPurge:
+    def test_stale_corrupt_manifest_is_purged_with_the_exact_label_filter(self, env, monkeypatch):
+        monkeypatch.setattr(env.mod, "_main_branch_labels", lambda: {"master"})
+        bad = _write(env.index, "bad", json.dumps({"branch": "stale-x", "files": None}))
+        env.mod._cleanup_stale_branches(set())
+        assert not bad.exists()
+        assert len(env.client.delete_calls) == 1
+        _assert_label_only_filter(env.client.delete_calls[0], "stale-x")
+        values = [cond.match.value for cond in env.client.delete_calls[0]["points_selector"].must]
+        assert "master" not in values  # not a main-branch label
+        assert "release" not in values  # not another overlay's label
+        # Warn once on the success path: path, reason, label, deleted + removed.
+        assert len(env.warnings) == 1
+        assert str(bad) in env.warnings[0]
+        assert '"files" is NoneType' in env.warnings[0]
+        assert "'stale-x'" in env.warnings[0]
+        assert "skip" not in env.warnings[0].lower()
+
+    def test_purge_removes_the_manifest_journal_and_histogram(self, env):
+        bad = _write(env.index, "bad", json.dumps({"branch": "stale-x", "files": None}))
+        journal = bad.with_name(bad.name + ".pending.jsonl")
+        journal.write_text("", encoding="utf-8")
+        histogram = bad.with_name(bad.name.replace("index_manifest_branch_", "chunk_histogram_branch_", 1))
+        histogram.write_text("{}", encoding="utf-8")
+        env.mod._cleanup_stale_branches(set())
+        assert not bad.exists() and not journal.exists() and not histogram.exists()
+        assert len(env.client.delete_calls) == 1
+        assert len(env.warnings) == 1
+
+    def test_main_branch_label_refuses_the_delete(self, env, monkeypatch):
+        monkeypatch.setattr(env.mod, "_main_branch_labels", lambda: {"master"})
+        bad = _write(env.index, "bad", json.dumps({"branch": "master", "files": None}))
+        env.mod._cleanup_stale_branches(set())
+        assert bad.exists()
+        assert env.client.delete_calls == []
+        assert len(env.warnings) == 1
+        assert str(bad) in env.warnings[0]
+        assert "main-branch label" in env.warnings[0]
+        assert "Nothing was deleted" in env.warnings[0]
+        assert '"files" is NoneType' in env.warnings[0]
+
+    def test_failed_delete_keeps_the_corrupt_manifest(self, env):
+        bad = _write(env.index, "bad", json.dumps({"branch": "stale-x", "files": None}))
+        before = bad.read_bytes()
+        env.client._fail_delete_on_calls = {1}
+        env.mod._cleanup_stale_branches(set())
+        assert len(env.client.delete_calls) == 1  # the attempt is recorded
+        assert bad.read_bytes() == before  # manifest bytes unchanged: not unlinked, not rewritten
+        data = json.loads(bad.read_text(encoding="utf-8"))
+        assert data["files"] is None  # still corrupt, not a valid replacement manifest
+        assert "overlay_signature" not in data
+        assert len(env.warnings) == 1
+        assert "Failed to delete" in env.warnings[0]
+        assert "retries" in env.warnings[0]
+        assert str(bad) in env.warnings[0]
+        assert "skip" not in env.warnings[0].lower()  # no duplicate "skipping" warning
+
+    def test_failed_unlink_keeps_the_manifest_and_warns_once(self, env, monkeypatch):
+        bad = _write(env.index, "bad", json.dumps({"branch": "stale-x", "files": None}))
+        before = bad.read_bytes()
+        real_unlink = Path.unlink
+
+        def unlink(path, *args, **kwargs):
+            if path == bad:
+                raise OSError(1, "permission denied")
+            return real_unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", unlink)
+        env.mod._cleanup_stale_branches(set())
+        assert bad.exists() and bad.read_bytes() == before  # kept, unchanged
+        assert len(env.client.delete_calls) == 1
+        _assert_label_only_filter(env.client.delete_calls[0], "stale-x")
+        assert len(env.warnings) == 1
+        assert "removed the manifest" not in env.warnings[0]  # no false success claim
+        assert "Deleted Qdrant points" in env.warnings[0]
+        assert "could not be removed" in env.warnings[0]
+        assert "permission denied" in env.warnings[0]  # the exception is included
+        assert str(bad) in env.warnings[0]
+        assert "skip" not in env.warnings[0].lower()
+
+    def test_corrupt_stale_manifest_does_not_block_a_later_valid_manifest(self, env, monkeypatch):
+        corrupt = _write(env.index, "a_corrupt", json.dumps({"branch": "stale-x", "files": None}))
+        good = _write(env.index, "z_good", _overlay("gone", ["x"]))
+        _in_glob_order(env, monkeypatch, [corrupt, good])
+        env.mod._cleanup_stale_branches(set())
+        assert not corrupt.exists() and not good.exists()
+        assert len(env.warnings) == 1
+        assert str(corrupt) in env.warnings[0] and '"files" is NoneType' in env.warnings[0]
+        # Purge filter first, then the valid manifest's ids batch and label sweep.
+        assert len(env.client.delete_calls) == 3
+        _assert_label_only_filter(env.client.delete_calls[0], "stale-x")
+        assert list(env.client.delete_calls[1]["points_selector"].points) == ["x"]
 
 
 WELL_FORMED = [

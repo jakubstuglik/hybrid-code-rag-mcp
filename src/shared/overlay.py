@@ -310,8 +310,11 @@ def overlay_manifest_problem(data: dict) -> str | None:
     label, a non-empty string), ``kind``, ``files`` and, per file entry,
     ``vector_ids`` — the Qdrant point ids of that file, stored as strings
     (Qdrant also accepts integer ids). A manifest that deviates from that
-    shape is corrupted: every reader skips it with a warning instead of
-    crashing or acting on untrustworthy data. Missing optional fields keep
+    shape is corrupted: most readers skip it with a warning instead of
+    crashing or acting on untrustworthy data. ``_cleanup_stale_branches`` and
+    the overlay indexing path may delete Qdrant points for it, but only via
+    an unambiguous ``branch`` label filter, never by trusting ``files`` or
+    ``vector_ids``. Missing optional fields keep
     the defaults readers already use (``files`` empty, no ``vector_ids``);
     ``tombstones``, when present, must be a list of strings.
 

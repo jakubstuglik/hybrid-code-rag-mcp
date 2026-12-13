@@ -1282,6 +1282,84 @@ def _save_branch_manifest(branch: str, manifest: dict) -> None:
     _write_manifest_timed(_get_branch_manifest_path(branch), manifest, branch)
 
 
+def _overlay_manifest_corruption(label: str) -> str | None:
+    """Why the overlay manifest file for *label* is corrupted, or ``None``.
+
+    Same rules as ``_load_branch_manifest``: a missing file is not corruption;
+    unreadable JSON, a non-object JSON root and a manifest that
+    ``overlay_manifest_problem`` flags are corruption. Never logs, never
+    touches Qdrant or the file.
+    """
+    from shared.overlay import overlay_manifest_problem
+
+    path = _get_branch_manifest_path(label)
+    if not path.exists():
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as exc:
+        return f"unreadable JSON ({exc})"
+    if not isinstance(data, dict):
+        return f"expected a JSON object, got {type(data).__name__}"
+    return overlay_manifest_problem(data)
+
+
+def _purge_corrupt_overlay_manifest(
+    feature_branch: str, log_prefix: str, reason: str
+) -> dict | None:
+    """Recover a configured overlay whose manifest file is corrupted.
+
+    Logs exactly one warning naming the file and the reason, then either
+    purges the overlay's Qdrant points or refuses. Returns the empty manifest
+    structure (the one ``_load_branch_manifest`` returns) so the caller
+    rebuilds the overlay from the full diff, or ``None`` when this pass must
+    skip the overlay:
+
+    - the label is a main-branch label (``_main_branch_labels``): its points
+      cannot be told apart from main-branch points, so no delete runs and the
+      corrupted manifest is kept;
+    - the label-only Qdrant delete fails: one more warning is logged, the
+      corrupted manifest is kept untouched so the next run retries.
+
+    Safety invariant: a successful purge deletes only points with
+    ``branch == feature_branch`` (``_delete_overlay_points_by_label``) — it
+    does not match main-branch points (different label, or no ``branch``
+    field) or any other overlay's points. A main-branch label is refused and
+    a failed delete never replaces the manifest; the file is only overwritten
+    later, by the caller's normal save path, after the Qdrant work.
+    """
+    path = _get_branch_manifest_path(feature_branch)
+    if feature_branch in _main_branch_labels():
+        log_warn(
+            f"{log_prefix} Corrupt overlay manifest {path}: {reason}. "
+            f"Delete refused: '{feature_branch}' is a main-branch label, so its "
+            f"points cannot be told apart from main-branch points. "
+            f"The manifest is kept."
+        )
+        return None
+    log_warn(
+        f"{log_prefix} Corrupt overlay manifest {path}: {reason}. "
+        f"Deleting Qdrant points whose 'branch' payload is '{feature_branch}' "
+        f"and rebuilding the overlay from the full diff against the base."
+    )
+    try:
+        _delete_overlay_points_by_label(get_qdrant_client(config), feature_branch)
+    except Exception as exc:  # noqa: BLE001  # a failed purge keeps the manifest so the next run retries
+        log_warn(
+            f"{log_prefix} Failed to delete overlay points for '{feature_branch}' "
+            f"(corrupt manifest {path} kept): {exc}. The next run retries."
+        )
+        return None
+    return {
+        "branch": feature_branch,
+        "files": {},
+        "tombstones": [],
+        "merge_base": None,
+        "last_branch_commit": None,
+    }
+
+
 def _pending_journal_path(branch_label: str | None = None) -> Path:
     """Journal of not-yet-saved Qdrant changes for the main or an overlay manifest."""
     if branch_label is None:
@@ -1366,6 +1444,31 @@ def _delete_points_for_file_keys(
                 points_selector=selector,
                 timeout=delete_timeout,
             )
+
+
+def _delete_overlay_points_by_label(client, branch_label: str) -> None:
+    """Delete every Qdrant point whose ``branch`` payload equals *branch_label*.
+
+    Safety invariant: the filter is only ``branch == branch_label`` — no
+    ``file_path`` condition, no point-id list. It does not match main-branch
+    points (they carry a different label, or no ``branch`` field) and never
+    matches another overlay's points. Never pass a main-branch label: those
+    points are indistinguishable from main-branch points (see
+    ``_main_branch_labels``); callers must refuse such labels before calling.
+    """
+    from qdrant_client import models
+
+    client.delete(
+        collection_name=config.COLLECTION_NAME,
+        points_selector=models.Filter(
+            must=[
+                models.FieldCondition(
+                    key="branch",
+                    match=models.MatchValue(value=branch_label),
+                )
+            ]
+        ),
+    )
 
 
 def recover_pending_points(
@@ -1800,18 +1903,40 @@ def run_branch_overlay_indexing() -> None:
             # Same refs and settings as the last completed run: the diff, the
             # blobs and their hashes would be identical, so skip reading files.
             signature = overlay_signature(repo_path, main_branch, diff, group)
-            if signature and _overlay_unchanged_since_last_run(
-                feature_branch, signature
-            ):
-                log(f"{label} {feature_branch} overlay is up to date (refs unchanged)")
-                continue
 
-            # Empty three-dot diffs have always skipped the branch overlay,
-            # including any points already stored. An empty tag diff means
-            # the tag tree matches main, so stored tag points must be deleted.
-            if not changes and skip_when_diff_empty(kind):
-                log(f"{label} No changes on {feature_branch}, skipping")
-                continue
+            # ── Corrupted overlay manifest ──
+            # Its files and vector ids are untrustworthy: purge every point
+            # tagged with this overlay label and rebuild from the full diff.
+            # Safety invariant (see _purge_corrupt_overlay_manifest): the purge
+            # filter is only branch == <this overlay label>, so it cannot touch
+            # main-branch points (different label, or no branch field) or any
+            # other overlay; a main-branch label is refused and a failed delete
+            # keeps the manifest. Neither short-circuit below may run for a
+            # corrupted manifest: both would leave the corrupt file and orphan
+            # points in place.
+            corrupt_reason = _overlay_manifest_corruption(feature_branch)
+            branch_manifest: dict | None = None
+            if corrupt_reason is not None:
+                branch_manifest = _purge_corrupt_overlay_manifest(
+                    feature_branch, label, corrupt_reason
+                )
+                if branch_manifest is None:
+                    # Refused (main-branch label) or the purge failed: the
+                    # corrupted manifest is kept, so the next run retries.
+                    continue
+            else:
+                if signature and _overlay_unchanged_since_last_run(
+                    feature_branch, signature
+                ):
+                    log(f"{label} {feature_branch} overlay is up to date (refs unchanged)")
+                    continue
+
+                # Empty three-dot diffs have always skipped the branch overlay,
+                # including any points already stored. An empty tag diff means
+                # the tag tree matches main, so stored tag points must be deleted.
+                if not changes and skip_when_diff_empty(kind):
+                    log(f"{label} No changes on {feature_branch}, skipping")
+                    continue
 
             # ── Separate A/M from D (deleted) ──
             add_modify_git_paths = []
@@ -1844,7 +1969,11 @@ def run_branch_overlay_indexing() -> None:
             )
 
             # ── Load branch manifest ──
-            branch_manifest = _load_branch_manifest(feature_branch)
+            # A corrupted manifest was already handled above: its points are
+            # purged and the empty structure there replaces it. Loading it
+            # again would warn a second time about the same file.
+            if branch_manifest is None:
+                branch_manifest = _load_branch_manifest(feature_branch)
             recover_pending_points(
                 branch_manifest,
                 branch_label=feature_branch,
@@ -2162,6 +2291,19 @@ def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
     deleted. When the delete fails the manifest is kept, so the next run
     retries.
     The log prefix comes from the manifest ``kind`` (inferred for old manifests).
+
+    Safety invariant for a manifest ``overlay_manifest_problem`` flags as
+    corrupted: its ``files`` and ``vector_ids`` are untrustworthy and are
+    never read. Act on such a manifest only when its ``branch`` label is
+    unambiguous (a non-empty string) AND the label is not an active
+    configured overlay AND not a main-branch label. Then purge its points
+    with the label-only ``branch ==`` filter (``_delete_overlay_points_by_label``)
+    and remove the manifest only after that delete succeeds. Ambiguous labels
+    (unreadable JSON, non-object root, missing, non-string or empty
+    ``branch``), still-configured overlays (the indexing path rebuilds them;
+    cleanup must not race it) and main-branch labels are kept with one
+    warning each and zero Qdrant calls. A failed delete keeps the manifest
+    untouched — never rewritten as a valid one — so the next run retries.
     """
     from qdrant_client import models
     from shared.overlay import (
@@ -2183,22 +2325,88 @@ def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
             continue
 
         if not isinstance(branch_data, dict):
-            # Valid JSON of the wrong shape (array, null, number, string).
+            # Valid JSON of the wrong shape (array, null, number, string):
+            # no unambiguous label, so the file is kept and Qdrant untouched.
             log_warn(
                 f"Skipping branch manifest {manifest_file}: expected a JSON object, "
-                f"got {type(branch_data).__name__}"
+                f"got {type(branch_data).__name__} (ambiguous label; file kept)"
             )
             continue
 
         branch_name = branch_data.get("branch", "")
 
-        # A corrupted manifest is skipped on its own, so it cannot abort the
-        # cleanup of the other overlays (whatever order glob returns them in),
-        # and no data is ever deleted based on one. Configured branches are
-        # kept too, but still get the warning so corruption is not silent.
+        # A corrupted manifest never aborts the cleanup of the other overlays
+        # (whatever order glob returns them in). Safety invariant: act on one
+        # only when its ``branch`` label is unambiguous AND it is not an active
+        # configured overlay AND not a main-branch label. Then purge its points
+        # with the label-only filter and remove the manifest only after that
+        # delete succeeds. Ambiguous, active and main-branch manifests are kept
+        # with one warning each and zero Qdrant calls.
         problem = overlay_manifest_problem(branch_data)
         if problem:
-            log_warn(f"Skipping branch manifest {manifest_file}: {problem}")
+            corrupt_label = branch_data.get("branch")
+            if not isinstance(corrupt_label, str) or not corrupt_label.strip():
+                # Missing, non-string or empty branch: no unambiguous label.
+                log_warn(
+                    f"Skipping branch manifest {manifest_file}: {problem} "
+                    f"(ambiguous label; file kept)"
+                )
+                continue
+            # The raw string goes into the Qdrant filter, unstripped, so it
+            # matches the stored points exactly.
+            if corrupt_label in main_labels:
+                log_warn(
+                    f"Skipping branch manifest {manifest_file}: {problem}. "
+                    f"'{corrupt_label}' is a main-branch label, so its points "
+                    f"cannot be told apart from main-branch points. Nothing was "
+                    f"deleted; the manifest is kept."
+                )
+                continue
+            if any(corrupt_label == fb for _, fb in configured_branches):
+                # The indexing path rebuilds active overlays (it adds the
+                # overlay to configured_branches before handling corruption);
+                # deleting here would race it.
+                log_warn(
+                    f"Skipping branch manifest {manifest_file}: {problem} "
+                    f"(still configured; file kept)"
+                )
+                continue
+            try:
+                _delete_overlay_points_by_label(get_qdrant_client(config), corrupt_label)
+            except Exception as exc:  # noqa: BLE001  # a failed delete keeps the manifest so the next run retries
+                log_warn(
+                    f"Failed to delete Qdrant points for corrupt branch manifest "
+                    f"{manifest_file} (branch '{corrupt_label}'): {exc}. The manifest "
+                    f"is kept; the next run retries."
+                )
+                continue
+            # Delete succeeded: remove the stale files, then warn once.
+            try:
+                manifest_file.unlink()
+                log(f"Deleted corrupt manifest for {corrupt_label}")
+                unlink_error = None
+            except OSError as exc:
+                unlink_error = exc
+            remove_journal(journal_path_for(manifest_file))
+            histogram_file = overlay_histogram_path(manifest_file)
+            if histogram_file != manifest_file and histogram_file.exists():
+                try:
+                    histogram_file.unlink()
+                    log(f"Deleted chunk histogram for {corrupt_label}")
+                except OSError as exc:
+                    log_warn(f"Failed to delete chunk histogram for {corrupt_label}: {exc}")
+            if unlink_error is None:
+                log_warn(
+                    f"Purged corrupt branch manifest {manifest_file}: {problem}. Deleted "
+                    f"Qdrant points whose 'branch' payload is '{corrupt_label}' and removed "
+                    f"the manifest."
+                )
+            else:
+                log_warn(
+                    f"Purged corrupt branch manifest {manifest_file}: {problem}. Deleted "
+                    f"Qdrant points whose 'branch' payload is '{corrupt_label}', but the "
+                    f"manifest file could not be removed: {unlink_error}. The file is kept."
+                )
             continue
 
         # Check if this branch is still configured in ANY repo group
@@ -2229,17 +2437,9 @@ def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
                         points_selector=models.PointIdsList(points=batch),
                     )
                 if by_label:
-                    client.delete(
-                        collection_name=config.COLLECTION_NAME,
-                        points_selector=models.Filter(
-                            must=[
-                                models.FieldCondition(
-                                    key="branch",
-                                    match=models.MatchValue(value=branch_name),
-                                )
-                            ]
-                        ),
-                    )
+                    # Label-only sweep after the point-id batches; the filter
+                    # matches only branch == branch_name (see the helper).
+                    _delete_overlay_points_by_label(client, branch_name)
                 log(f"{label} Deleted {len(all_ids)} vectors for {branch_name}")
             except Exception as exc:  # noqa: BLE001  # failed vector delete keeps the manifest so the next run retries
                 log_warn(
