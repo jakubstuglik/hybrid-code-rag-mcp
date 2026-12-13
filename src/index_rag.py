@@ -1242,18 +1242,39 @@ def _get_branch_manifest_path(branch: str) -> Path:
 
 
 def _load_branch_manifest(branch: str) -> dict:
-    """Load an overlay manifest (branch or tag), returning empty structure if absent."""
+    """Load an overlay manifest (branch or tag).
+
+    A missing file returns the empty structure without warning. A corrupt one
+    warns, naming the file and the reason, and the empty structure is returned.
+    """
+    from shared.overlay import overlay_manifest_problem
+
     path = _get_branch_manifest_path(branch)
-    if path.exists():
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    return {
+    empty = {
         "branch": branch,
         "files": {},
         "tombstones": [],
         "merge_base": None,
         "last_branch_commit": None,
     }
+    if not path.exists():
+        return empty
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as exc:
+        log_warn(f"Skipping unreadable branch manifest {path}: {exc}")
+        return empty
+    if not isinstance(data, dict):
+        log_warn(
+            f"Skipping branch manifest {path}: expected a JSON object, got {type(data).__name__}"
+        )
+        return empty
+    problem = overlay_manifest_problem(data)
+    if problem:
+        log_warn(f"Skipping branch manifest {path}: {problem}")
+        return empty
+    return data
 
 
 def _save_branch_manifest(branch: str, manifest: dict) -> None:
@@ -2130,51 +2151,6 @@ def _main_branch_labels() -> set[str]:
         return set()
 
 
-def _stale_overlay_shape_problem(branch_data: dict) -> str | None:
-    """Why a stale overlay manifest cannot be processed, or ``None`` when it can.
-
-    Checks only the fields ``_cleanup_stale_branches`` reads once it has decided
-    that the overlay is stale (``branch``, ``kind``, ``files`` and each file
-    entry's ``vector_ids``). A missing field keeps the default the cleanup has
-    always used, and any value the cleanup handled before is accepted here, so
-    well-formed manifests are unaffected.
-    """
-    branch_name = branch_data.get("branch", "")
-    try:
-        hash(branch_name)
-    except TypeError:
-        return (
-            f'"branch" is {type(branch_name).__name__}, '
-            "which cannot be used as an overlay label"
-        )
-
-    kind = branch_data.get("kind")
-    if kind and not isinstance(kind, str):
-        return f'"kind" is {type(kind).__name__}, expected a string'
-
-    files = branch_data.get("files", {})
-    if not isinstance(files, dict):
-        return f'"files" is {type(files).__name__}, expected an object'
-
-    for file_key, file_entry in files.items():
-        if not isinstance(file_entry, dict):
-            return (
-                f'file entry {file_key!r} in "files" is '
-                f"{type(file_entry).__name__}, expected an object"
-            )
-        if "vector_ids" not in file_entry:
-            continue
-        vector_ids = file_entry["vector_ids"]
-        try:
-            iter(vector_ids)
-        except TypeError:
-            return (
-                f'"vector_ids" of file entry {file_key!r} is '
-                f"{type(vector_ids).__name__}, expected a list"
-            )
-    return None
-
-
 def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
     """Remove branch and tag overlays no longer in config from Qdrant and disk.
 
@@ -2188,7 +2164,11 @@ def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
     The log prefix comes from the manifest ``kind`` (inferred for old manifests).
     """
     from qdrant_client import models
-    from shared.overlay import overlay_histogram_path, overlay_kind_from_manifest
+    from shared.overlay import (
+        overlay_histogram_path,
+        overlay_kind_from_manifest,
+        overlay_manifest_problem,
+    )
 
     index_path = Path(config.get_index_path()).resolve()
     main_labels = _main_branch_labels()
@@ -2211,20 +2191,20 @@ def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
             continue
 
         branch_name = branch_data.get("branch", "")
-        if not branch_name:
+
+        # A corrupted manifest is skipped on its own, so it cannot abort the
+        # cleanup of the other overlays (whatever order glob returns them in),
+        # and no data is ever deleted based on one. Configured branches are
+        # kept too, but still get the warning so corruption is not silent.
+        problem = overlay_manifest_problem(branch_data)
+        if problem:
+            log_warn(f"Skipping branch manifest {manifest_file}: {problem}")
             continue
 
         # Check if this branch is still configured in ANY repo group
         is_configured = any(branch_name == fb for _, fb in configured_branches)
 
         if is_configured:
-            continue
-
-        # A malformed manifest is skipped on its own, so it cannot abort the
-        # cleanup of the other overlays (whatever order glob returns them in).
-        problem = _stale_overlay_shape_problem(branch_data)
-        if problem:
-            log_warn(f"Skipping branch manifest {manifest_file}: {problem}")
             continue
 
         kind = overlay_kind_from_manifest(branch_data)

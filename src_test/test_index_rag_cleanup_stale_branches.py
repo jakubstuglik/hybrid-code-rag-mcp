@@ -110,12 +110,16 @@ class TestNonObjectManifest:
         env.mod._cleanup_stale_branches(set())
         assert env.client.delete_calls == []
 
-    def test_object_without_a_branch_is_still_ignored_silently(self, env):
+    def test_object_without_a_branch_is_skipped_with_a_warning(self, env):
+        # The writer always stores "branch", so a manifest without one is
+        # corrupted: skipped with a warning, never deleted from disk or Qdrant.
         no_branch = _write(env.index, "nb", json.dumps({"files": {}}))
         env.mod._cleanup_stale_branches(set())
         assert no_branch.exists()
-        assert env.warnings == []
         assert env.client.delete_calls == []
+        assert len(env.warnings) == 1
+        assert str(no_branch) in env.warnings[0]
+        assert '"branch" is NoneType' in env.warnings[0]
 
 
 class TestUnreadableManifestUnchanged:
@@ -218,23 +222,47 @@ class TestMalformedObjectFields:
         assert "expected a JSON object, got list" in env.warnings[0]
         assert '"files" is NoneType' in env.warnings[1]
 
-    def test_configured_overlay_with_malformed_files_is_kept_silently(self, env):
-        # Configured overlays are left alone before their files are read, as before.
+    def test_configured_overlay_with_malformed_files_warns_and_is_kept(self, env):
         kept = _write(env.index, "kept", json.dumps({"branch": "feature/keep", "files": None}))
         env.mod._cleanup_stale_branches({("repo", "feature/keep")})
         assert kept.exists()
-        assert env.warnings == []
+        assert len(env.warnings) == 1
+        assert str(kept) in env.warnings[0] and '"files" is NoneType' in env.warnings[0]
         assert env.client.delete_calls == []
 
 
 OTHER_BAD_FIELDS = [
     pytest.param({"branch": {"name": "bad"}}, '"branch" is dict', id="branch-object"),
     pytest.param({"branch": "bad", "kind": ["tag"]}, '"kind" is list', id="kind-array"),
+    pytest.param({"branch": "bad", "kind": False}, '"kind" is bool', id="kind-false"),
+    pytest.param({"branch": "bad", "kind": 0}, '"kind" is int', id="kind-zero"),
     pytest.param({"branch": "bad", "files": "a.py"}, '"files" is str', id="files-string"),
     pytest.param({"branch": "bad", "files": {"a.py": "x"}}, "file entry 'a.py'", id="file-entry-string"),
     pytest.param(
         {"branch": "bad", "files": {"a.py": {"vector_ids": 5}}}, '"vector_ids"', id="vector-ids-number"
     ),
+    pytest.param(
+        {"branch": "bad", "files": {"a.py": {"vector_ids": "ab"}}},
+        '"vector_ids"',
+        id="vector-ids-string",
+    ),
+    pytest.param(
+        {"branch": "bad", "files": {"a.py": {"vector_ids": {"0": 1}}}},
+        '"vector_ids"',
+        id="vector-ids-dict",
+    ),
+    pytest.param({"branch": 5}, '"branch" is int', id="branch-number"),
+    pytest.param({"branch": True}, '"branch" is bool', id="branch-bool"),
+    pytest.param({"branch": ""}, '"branch" is empty', id="branch-empty"),
+    pytest.param({"branch": "   "}, '"branch" is empty', id="branch-whitespace"),
+    pytest.param(
+        {"branch": "bad", "files": {"a.py": {"vector_ids": [True]}}},
+        "contains bool",
+        id="vector-ids-bool-item",
+    ),
+    pytest.param({"branch": "bad", "tombstones": "gone.py"}, '"tombstones" is str', id="tombstones-string"),
+    pytest.param({"branch": "bad", "tombstones": {"a": "gone.py"}}, '"tombstones" is dict', id="tombstones-dict"),
+    pytest.param({"branch": "bad", "tombstones": [True]}, '"tombstones" contains bool', id="tombstones-bool-item"),
 ]
 
 
@@ -255,8 +283,9 @@ WELL_FORMED = [
     pytest.param({"branch": "gone", "files": {}}, id="empty-files"),
     pytest.param({"branch": "gone", "files": {"a.py": {}}}, id="no-vector-ids"),
     pytest.param({"branch": "gone", "files": {"a.py": {"vector_ids": []}}}, id="empty-vector-ids"),
-    pytest.param({"branch": "gone", "files": {"a.py": {"vector_ids": "ab"}}}, id="vector-ids-string"),
-    pytest.param({"branch": 5}, id="branch-number"),
+    pytest.param(
+        {"branch": "gone", "files": {"a.py": {"vector_ids": ["uuid", 7]}}}, id="int-vector-ids"
+    ),
     pytest.param({"branch": "gone", "kind": "tag"}, id="tag-kind"),
 ]
 

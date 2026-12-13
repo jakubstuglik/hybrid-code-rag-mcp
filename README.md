@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/jakubstuglik/hybrid-code-rag-mcp/releases/latest"><img src="https://img.shields.io/github/v/release/jakubstuglik/hybrid-code-rag-mcp" alt="Latest release"></a>
-  <a href="https://pypi.org/project/hybrid-code-rag-mcp/"><img src="https://img.shields.io/pypi/v/hybrid-code-rag-mcp" alt="PyPI"></a>
+  <a href="https://pypi.org/project/hybrid-code-rag-mcp/"><img src="https://img.shields.io/pypi/v/hybrid-code-rag-mcp?cacheSeconds=3600" alt="PyPI"></a>
   <a href="https://github.com/jakubstuglik/hybrid-code-rag-mcp/actions/workflows/tests.yml"><img src="https://img.shields.io/github/actions/workflow/status/jakubstuglik/hybrid-code-rag-mcp/tests.yml?branch=master" alt="Tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/python-3.12-3776AB.svg?logo=python&logoColor=white" alt="Python 3.12">

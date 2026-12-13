@@ -254,7 +254,7 @@ def get_branch_tombstones(feature_branch: str, config) -> List[str]:
     """
     import json
     from pathlib import Path
-    from shared.overlay import overlay_manifest_filename
+    from shared.overlay import overlay_manifest_filename, overlay_manifest_problem
 
     index_path = Path(config.get_index_path()).resolve()
     manifest_path = index_path / overlay_manifest_filename(feature_branch)
@@ -262,18 +262,29 @@ def get_branch_tombstones(feature_branch: str, config) -> List[str]:
     if not manifest_path.exists():
         return []
 
-    try:
-        with open(manifest_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data.get("tombstones", [])
-    except (OSError, ValueError, AttributeError) as exc:
+    def _warn_and_empty(problem: str) -> List[str]:
         # Called on every overlay search: warn once per manifest, then only with HCR_DEBUG=1
         if manifest_path not in _WARNED_MANIFESTS:
             _WARNED_MANIFESTS.add(manifest_path)
-            log_warn(f"Could not read branch tombstones from {manifest_path}: {exc}")
+            log_warn(f"Could not read branch tombstones from {manifest_path}: {problem}")
         else:
-            log_debug(f"Could not read branch tombstones from {manifest_path}: {exc}")
+            log_debug(f"Could not read branch tombstones from {manifest_path}: {problem}")
         return []
+
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as exc:
+        return _warn_and_empty(str(exc))
+
+    if not isinstance(data, dict):
+        return _warn_and_empty(f"expected a JSON object, got {type(data).__name__}")
+
+    problem = overlay_manifest_problem(data)
+    if problem is not None:
+        return _warn_and_empty(problem)
+
+    return list(data.get("tombstones", []))
 
 
 def get_main_branch_name(config) -> str:

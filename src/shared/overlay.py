@@ -303,6 +303,75 @@ def overlay_kind_from_manifest(manifest: dict) -> str:
     return "tag" if "last_resolved_commit" in manifest else "branch"
 
 
+def overlay_manifest_problem(data: dict) -> str | None:
+    """Why an overlay manifest cannot be processed, or ``None`` when it can.
+
+    Overlay manifests are written by the indexer with ``branch`` (the overlay
+    label, a non-empty string), ``kind``, ``files`` and, per file entry,
+    ``vector_ids`` — the Qdrant point ids of that file, stored as strings
+    (Qdrant also accepts integer ids). A manifest that deviates from that
+    shape is corrupted: every reader skips it with a warning instead of
+    crashing or acting on untrustworthy data. Missing optional fields keep
+    the defaults readers already use (``files`` empty, no ``vector_ids``);
+    ``tombstones``, when present, must be a list of strings.
+
+    Returns a short reason naming the offending field, or ``None``.
+    """
+    branch = data.get("branch")
+    if not isinstance(branch, str):
+        return f'"branch" is {type(branch).__name__}, expected a string'
+    if not branch.strip():
+        return '"branch" is empty or whitespace-only, expected a branch label'
+
+    kind = data.get("kind")
+    # Missing and JSON null stay valid; every other non-string is corrupted.
+    # bool is an int subclass, so type(kind).__name__ reports it correctly.
+    if kind is not None and not isinstance(kind, str):
+        return f'"kind" is {type(kind).__name__}, expected a string'
+
+    files = data.get("files", {})
+    if not isinstance(files, dict):
+        return f'"files" is {type(files).__name__}, expected an object'
+
+    for file_key, file_entry in files.items():
+        if not isinstance(file_entry, dict):
+            return (
+                f'file entry {file_key!r} in "files" is '
+                f"{type(file_entry).__name__}, expected an object"
+            )
+        if "vector_ids" not in file_entry:
+            continue
+        vector_ids = file_entry["vector_ids"]
+        if not isinstance(vector_ids, list):
+            return (
+                f'"vector_ids" of file entry {file_key!r} is '
+                f"{type(vector_ids).__name__}, expected a list"
+            )
+        for point_id in vector_ids:
+            # bool is an int subclass; it is not a valid point id.
+            if isinstance(point_id, bool) or not isinstance(point_id, (str, int)):
+                return (
+                    f'"vector_ids" of file entry {file_key!r} contains '
+                    f"{type(point_id).__name__}, expected a string or int point id"
+                )
+
+    # tombstones is optional; when present it must be a list of strings.
+    if "tombstones" in data:
+        tombstones = data["tombstones"]
+        if not isinstance(tombstones, list):
+            return (
+                f'"tombstones" is {type(tombstones).__name__}, '
+                f"expected a list of strings"
+            )
+        for item in tombstones:
+            if not isinstance(item, str):
+                return (
+                    f'"tombstones" contains {type(item).__name__}, '
+                    f"expected a string"
+                )
+    return None
+
+
 def overlay_histogram_path(manifest_path):
     """Chunk histogram written next to an overlay manifest by the same run."""
     from pathlib import Path

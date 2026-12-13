@@ -179,9 +179,13 @@ def build_source_snapshots(manifest: dict, cfg: Any) -> dict:
 
 
 def list_branch_overlays(cfg: Any) -> list[dict]:
-    """Load overlay manifests (branch and tag) from the index dir only (few small JSON files)."""
+    """Load overlay manifests (branch and tag) from the index dir only (few small JSON files).
+
+    Unreadable files and corrupted manifests are skipped with a warning that
+    names the file and the reason, so one bad manifest never hides the others.
+    """
     from shared.manifest_saver import read_json_file
-    from shared.overlay import overlay_kind_from_manifest
+    from shared.overlay import overlay_kind_from_manifest, overlay_manifest_problem
 
     index_dir = get_manifest_dir(cfg)
     results: list[dict] = []
@@ -190,9 +194,18 @@ def list_branch_overlays(cfg: Any) -> list[dict]:
     for path in sorted(index_dir.glob("index_manifest_branch_*.json")):
         try:
             data = read_json_file(path)
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError) as exc:
+            log_warn(f"Skipping unreadable overlay manifest {path}: {exc}")
             continue
         if not isinstance(data, dict):
+            log_warn(
+                f"Skipping overlay manifest {path}: expected a JSON object, "
+                f"got {type(data).__name__}"
+            )
+            continue
+        problem = overlay_manifest_problem(data)
+        if problem:
+            log_warn(f"Skipping overlay manifest {path}: {problem}")
             continue
         files = data.get("files") or {}
         kind = overlay_kind_from_manifest(data)
@@ -239,8 +252,13 @@ def _overlay_summary(label: str, data: dict) -> dict:
 
 
 def load_overlay_manifests(cfg: Any) -> dict[str, dict]:
-    """``{overlay label: overlay manifest}`` from the index dir (indexer side)."""
+    """``{overlay label: overlay manifest}`` from the index dir (indexer side).
+
+    Unreadable files and corrupted manifests are skipped with a warning that
+    names the file and the reason, so one bad manifest never hides the others.
+    """
     from shared.manifest_saver import read_json_file
+    from shared.overlay import overlay_manifest_problem
 
     index_dir = get_manifest_dir(cfg)
     out: dict[str, dict] = {}
@@ -249,9 +267,18 @@ def load_overlay_manifests(cfg: Any) -> dict[str, dict]:
     for path in sorted(index_dir.glob("index_manifest_branch_*.json")):
         try:
             data = read_json_file(path)
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError) as exc:
+            log_warn(f"Skipping unreadable overlay manifest {path}: {exc}")
             continue
         if not isinstance(data, dict):
+            log_warn(
+                f"Skipping overlay manifest {path}: expected a JSON object, "
+                f"got {type(data).__name__}"
+            )
+            continue
+        problem = overlay_manifest_problem(data)
+        if problem:
+            log_warn(f"Skipping overlay manifest {path}: {problem}")
             continue
         label = data.get("branch") or path.stem.replace("index_manifest_branch_", "")
         out[label] = data
