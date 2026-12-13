@@ -2,6 +2,8 @@
 
 import pytest
 
+from qdrant_client import models
+
 from shared.upsert_batching import is_split_worthy, split_batches, upsert_in_batches
 
 
@@ -69,7 +71,6 @@ def test_single_oversize_point_raises():
 
 
 def test_qdrant_point_struct_size():
-    models = pytest.importorskip("qdrant_client.models")
     from shared.upsert_batching import point_size
 
     p = models.PointStruct(id=1, vector=[0.5] * 8, payload={"text": "x" * 1000})

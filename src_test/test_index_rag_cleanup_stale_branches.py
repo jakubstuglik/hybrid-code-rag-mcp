@@ -40,12 +40,14 @@ def env(tmp_path, monkeypatch):
     mod = load_index_rag(cfg)
     client = FakeQdrantClient()
     warnings: list[str] = []
+    real_labels = mod._main_branch_labels  # before the fixture stubs it out
     monkeypatch.setattr(mod, "get_qdrant_client", lambda c: client)
     monkeypatch.setattr(mod, "_main_branch_labels", lambda: set())
     monkeypatch.setattr(mod, "log_warn", lambda msg="": warnings.append(str(msg)))
     monkeypatch.setattr(mod, "log", lambda msg="": None)
     return types.SimpleNamespace(
-        mod=mod, index=Path(cfg.get_index_path()), client=client, warnings=warnings
+        mod=mod, index=Path(cfg.get_index_path()), client=client, warnings=warnings,
+        real_main_branch_labels=real_labels,
     )
 
 
@@ -484,3 +486,54 @@ class TestWellFormedManifestsUnchanged:
         assert not stale.exists()
         assert env.warnings == []
         assert env.client.delete_calls  # the label sweep (and ids, if any) ran
+
+
+class TestMainBranchLabelsFailClosed:
+    """``_main_branch_labels`` returns ``None`` when the main branches cannot
+    be resolved, and every deletion path then refuses and keeps the manifests."""
+
+    def _make_labels_unresolvable(self, env, monkeypatch):
+        """Real ``_main_branch_labels`` + a ``get_repo_groups`` that raises."""
+        import config_loader
+
+        def boom(cfg):
+            raise RuntimeError("broken config")
+
+        monkeypatch.setattr(config_loader, "get_repo_groups", boom)
+        monkeypatch.setattr(env.mod, "_main_branch_labels", env.real_main_branch_labels)
+
+    def test_returns_none_when_repo_groups_raise(self, env, monkeypatch):
+        self._make_labels_unresolvable(env, monkeypatch)
+        assert env.mod._main_branch_labels() is None
+        assert any("Could not resolve main branch labels" in w for w in env.warnings)
+
+    def test_returns_the_label_set_on_success(self, env, monkeypatch):
+        import config_loader
+
+        groups = [
+            {"main_branch": "master"},
+            {"main_branch": "develop"},
+            {"main_branch": ""},
+            {},
+        ]
+        monkeypatch.setattr(config_loader, "get_repo_groups", lambda cfg: groups)
+        monkeypatch.setattr(env.mod, "_main_branch_labels", env.real_main_branch_labels)
+        assert env.mod._main_branch_labels() == {"master", "develop"}
+
+    def test_unknown_main_branches_refuse_every_delete_and_keep_manifests(
+        self, env, monkeypatch
+    ):
+        self._make_labels_unresolvable(env, monkeypatch)
+        # Both manifests would be deleted when the labels were a known set
+        # without their branches: the corrupt one by the label-only purge,
+        # the well-formed one by the ids batch plus the label sweep.
+        corrupt = _write(env.index, "bad", json.dumps({"branch": "stale-x", "files": None}))
+        stale = _write(env.index, "gone", _overlay("old-feature", ["id1"]))
+        env.mod._cleanup_stale_branches(set())
+        assert corrupt.exists() and stale.exists()
+        assert env.client.delete_calls == []
+        # One warning from the label resolution, one refusing the deletion.
+        assert len(env.warnings) == 2
+        assert "Could not resolve main branch labels" in env.warnings[0]
+        assert "Main branch labels are unknown" in env.warnings[1]
+        assert "deletion refused" in env.warnings[1]

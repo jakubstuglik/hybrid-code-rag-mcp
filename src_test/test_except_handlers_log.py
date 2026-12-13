@@ -75,6 +75,41 @@ ALLOWED = {
     ): "too-large batches are split and retried; a single point or a non-size error is re-raised",
 }
 
+# Critical modules where a broad handler that ends in an empty/falsy return is
+# fail-open by default: every matching handler must be listed in
+# FAIL_OPEN_ALLOWED with a reviewed one-line justification.
+FAIL_OPEN_FILES = (
+    "src/config_loader.py",
+    "src/index_rag.py",
+    "src/rag_mcp.py",
+)
+
+# Same key scheme as ALLOWED (path relative to the repo root, dotted function
+# path, 0-based index among the matching fail-open handlers in that function)
+# -> one-line justification of the current behavior.
+FAIL_OPEN_ALLOWED = {
+    (
+        "src/index_rag.py",
+        "get_current_file_states._state_for_file",
+        0,
+    ): "the unreadable file is skipped by the caller (debug log kept)",
+    (
+        "src/index_rag.py",
+        "_purge_corrupt_overlay_manifest",
+        0,
+    ): "a failed purge keeps the manifest; the overlay is skipped this run and the next run retries",
+    (
+        "src/index_rag.py",
+        "_overlay_unchanged_since_last_run",
+        0,
+    ): "a failed count is treated as 'not indexed', so the overlay is re-embedded (safe direction)",
+    (
+        "src/index_rag.py",
+        "_main_branch_labels",
+        0,
+    ): "fail-closed sentinel: None makes every caller refuse deletion and keep every manifest",
+}
+
 
 def _is_broad_type(node: ast.AST | None) -> bool:
     if node is None:
@@ -561,3 +596,276 @@ def test_allowlist_is_per_handler_not_per_function():
 @pytest.mark.parametrize("key", sorted(ALLOWED))
 def test_allowlist_entries_have_a_reason(key):
     assert ALLOWED[key].strip()
+
+
+# ────────────────────────────────────────────────
+# FAIL_OPEN_ALLOWED: broad handlers that return an empty/falsy value
+# ────────────────────────────────────────────────
+
+
+def _is_falsy_literal(node: ast.AST) -> bool:
+    """True for the literals None, False, "", 0, [], {}, (), set(), tuple()."""
+    if isinstance(node, ast.Constant):
+        value = node.value
+        if value is None:
+            return True
+        if isinstance(value, bool):
+            return not value
+        if isinstance(value, int):
+            return value == 0
+        return isinstance(value, str) and value == ""
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return not node.elts
+    if isinstance(node, ast.Dict):
+        return not node.keys
+    if isinstance(node, ast.Call) and not node.args and not node.keywords:
+        func = node.func
+        name = None
+        if isinstance(func, ast.Name):
+            name = func.id
+        elif isinstance(func, ast.Attribute):
+            name = func.attr
+        return name in {"set", "tuple"}
+    return False
+
+
+def _ends_with_falsy_return(handler: ast.ExceptHandler) -> bool:
+    """True when the handler's LAST statement is a falsy return or a bare ``return``."""
+    if not handler.body:
+        return False
+    last = handler.body[-1]
+    if not isinstance(last, ast.Return):
+        return False
+    if last.value is None:
+        return True  # bare `return`
+    return _is_falsy_literal(last.value)
+
+
+class _FailOpenVisitor(ast.NodeVisitor):
+    def __init__(self) -> None:
+        self.stack: list[str] = []
+        # (scope, lineno) — index filled in after the visit, like _Visitor
+        self.found: list[tuple[str, int]] = []
+
+    def _scope(self) -> str:
+        return ".".join(self.stack) or "<module>"
+
+    def _scoped(self, node) -> None:
+        self.stack.append(node.name)
+        self.generic_visit(node)
+        self.stack.pop()
+
+    visit_FunctionDef = _scoped
+    visit_AsyncFunctionDef = _scoped
+
+    def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        # Same dotted-path rule as _Visitor: classes add a path segment.
+        self.stack.append(node.name)
+        self.generic_visit(node)
+        self.stack.pop()
+
+    def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+        if _is_broad(node) and _ends_with_falsy_return(node):
+            self.found.append((self._scope(), node.lineno))
+        self.generic_visit(node)
+
+
+def _fail_open_matches(source: str) -> list[tuple[str, int, int]]:
+    """(scope, lineno, index) for every broad ``except`` whose body's LAST
+    statement returns an empty/falsy literal (or a bare ``return``).
+
+    The index is the 0-based position among the matching handlers of the same
+    scope — the same scheme the ``ALLOWED`` keys use.
+    """
+    v = _FailOpenVisitor()
+    v.visit(ast.parse(source))
+    return _with_indices(v.found)
+
+
+def _fail_open_on_disk() -> list[tuple[str, str, int]]:
+    """(rel, scope, idx) for every fail-open handler in the critical modules."""
+    out: list[tuple[str, str, int]] = []
+    for rel in FAIL_OPEN_FILES:
+        source = (ROOT / rel).read_text(encoding="utf-8-sig")
+        out.extend((rel, scope, idx) for scope, _line, idx in _fail_open_matches(source))
+    return out
+
+
+def _fail_open_scopes(source: str) -> list[tuple[str, int]]:
+    return [(scope, idx) for scope, _line, idx in _fail_open_matches(source)]
+
+
+FAIL_OPEN_CASES = [
+    # Must match: broad handler types
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return None\n",
+        [("f", 0)],
+        id="exception-return-none",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        log_warn('x')\n        return None\n",
+        [("f", 0)],
+        id="log-then-return-none",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return\n",
+        [("f", 0)],
+        id="exception-bare-return",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except:\n        return False\n",
+        [("f", 0)],
+        id="bare-except-return-false",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except BaseException:\n        return None\n",
+        [("f", 0)],
+        id="baseexception-return-none",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except (OSError, Exception):\n        return []\n",
+        [("f", 0)],
+        id="tuple-with-exception-return-empty-list",
+    ),
+    # Must match: every falsy literal shape
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return False\n",
+        [("f", 0)],
+        id="return-false",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return ''\n",
+        [("f", 0)],
+        id="return-empty-string",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return 0\n",
+        [("f", 0)],
+        id="return-zero",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return []\n",
+        [("f", 0)],
+        id="return-empty-list",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return {}\n",
+        [("f", 0)],
+        id="return-empty-dict",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return set()\n",
+        [("f", 0)],
+        id="return-set",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return tuple()\n",
+        [("f", 0)],
+        id="return-tuple",
+    ),
+    # Must NOT match: narrow types, non-falsy returns, non-literal values,
+    # and last-statement rules
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except ValueError:\n        return None\n",
+        [],
+        id="narrow-type-return-none",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except (OSError, ValueError):\n        return None\n",
+        [],
+        id="tuple-without-exception-return-none",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        raise RuntimeError('x')\n",
+        [],
+        id="exception-raise",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return 'error'\n",
+        [],
+        id="return-non-empty-string",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return [0]\n",
+        [],
+        id="return-non-empty-list",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return {'ok': True}\n",
+        [],
+        id="return-non-empty-dict",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return 1\n",
+        [],
+        id="return-non-zero-int",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        result = None\n        return result\n",
+        [],
+        id="return-name-not-literal",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        if cond:\n            return None\n        log_warn('x')\n",
+        [],
+        id="last-statement-is-if",
+    ),
+    # The index counts matching handlers of the same scope (ALLOWED scheme)
+    pytest.param(
+        "def f():\n"
+        "    try:\n"
+        "        g()\n"
+        "    except Exception:\n"
+        "        raise\n"
+        "    try:\n"
+        "        g()\n"
+        "    except Exception:\n"
+        "        return None\n",
+        [("f", 0)],
+        id="index-counts-matching-handlers-only",
+    ),
+]
+
+
+@pytest.mark.parametrize(("source", "expected"), FAIL_OPEN_CASES)
+def test_fail_open_detector_matches_required_shapes(source, expected):
+    assert _fail_open_scopes(source) == expected
+
+
+def test_fail_open_handlers_on_disk_are_allowlisted():
+    unlisted = [key for key in _fail_open_on_disk() if key not in FAIL_OPEN_ALLOWED]
+    assert not unlisted, (
+        "broad except handlers in the critical modules whose last statement "
+        "returns an empty/falsy value (add a reviewed one-line justification "
+        "to FAIL_OPEN_ALLOWED):\n"
+        + "\n".join(f"  {rel} in {scope} [handler {idx}]" for rel, scope, idx in unlisted)
+    )
+
+
+def test_fail_open_allowlist_has_no_stale_entries():
+    seen = set(_fail_open_on_disk())
+    stale = sorted(set(FAIL_OPEN_ALLOWED) - seen)
+    assert not stale, f"FAIL_OPEN_ALLOWED entries that match no handler any more: {stale}"
+
+
+def test_fail_open_allowlist_never_covers_get_config():
+    for scope in FAIL_OPEN_ALLOWED:
+        func = scope[1]
+        assert func != "get_config" and not func.endswith(".get_config"), (
+            f"{scope}: get_config must fail closed, so it may never be "
+            "fail-open allowlisted"
+        )
+
+
+def test_fail_open_main_branch_labels_entry_states_the_sentinel():
+    for key, reason in FAIL_OPEN_ALLOWED.items():
+        if key[1] == "_main_branch_labels":
+            assert "fail-closed" in reason and "refuse" in reason, (
+                f"{key}: the justification must state that None is a "
+                "fail-closed sentinel and every caller refuses deletion"
+            )
+
+
+@pytest.mark.parametrize("key", sorted(FAIL_OPEN_ALLOWED))
+def test_fail_open_allowlist_entries_have_a_reason(key):
+    assert FAIL_OPEN_ALLOWED[key].strip()

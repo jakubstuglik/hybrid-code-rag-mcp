@@ -599,9 +599,8 @@ class TestGetConfigErrorHandling:
         mock_warn.assert_called_once()
         assert "Could not load config" in mock_warn.call_args[0][0]
 
-    @patch.object(loader_module, "log_warn")
-    def test_exec_module_raises_returns_base_and_warns(self, mock_warn, tmp_path):
-        """When spec.loader.exec_module raises, return base config and warn."""
+    def test_exec_module_raises_raises_runtime_error_with_cause(self, tmp_path):
+        """When exec_module raises, a RuntimeError chains the original error."""
         override_file = tmp_path / "override.py"
         _write_override_config(override_file, "X = 1\n")
 
@@ -613,45 +612,45 @@ class TestGetConfigErrorHandling:
             _patch_base_import(fake_base),
             patch("config_loader.spec_from_file_location", return_value=fake_spec),
         ):
-            result = get_config(config_path=str(override_file))
+            with pytest.raises(RuntimeError, match="is broken") as excinfo:
+                get_config(config_path=str(override_file))
 
-        assert result is fake_base
-        mock_warn.assert_called_once()
-        assert "Error loading" in mock_warn.call_args[0][0]
-        assert "bad syntax" in mock_warn.call_args[0][0]
+        assert isinstance(excinfo.value.__cause__, SyntaxError)
+        assert "bad syntax" in str(excinfo.value.__cause__)
+        assert str(override_file) in str(excinfo.value)
 
-    @patch.object(loader_module, "log_warn")
-    def test_exec_module_runtime_error(self, mock_warn, tmp_path):
-        """A RuntimeError during exec_module is caught and returns base config."""
+    def test_exec_module_runtime_error_is_chained(self, tmp_path):
+        """A RuntimeError during exec_module is re-raised with the cause chained."""
         override_file = tmp_path / "override.py"
         _write_override_config(override_file, "X = 1\n")
 
         fake_spec = MagicMock()
-        fake_spec.loader.exec_module.side_effect = RuntimeError("import failed")
+        original = RuntimeError("import failed")
+        fake_spec.loader.exec_module.side_effect = original
 
         fake_base = _make_fake_base_config()
         with (
             _patch_base_import(fake_base),
             patch("config_loader.spec_from_file_location", return_value=fake_spec),
         ):
-            result = get_config(config_path=str(override_file))
+            with pytest.raises(RuntimeError) as excinfo:
+                get_config(config_path=str(override_file))
 
-        assert result is fake_base
-        mock_warn.assert_called_once()
-        assert "Error loading" in mock_warn.call_args[0][0]
+        assert excinfo.value.__cause__ is original
+        assert str(override_file) in str(excinfo.value)
 
-    @patch.object(loader_module, "log_warn")
-    def test_override_with_syntax_error_in_real_file(self, mock_warn, tmp_path):
-        """A config file with a Python syntax error is handled gracefully."""
+    def test_override_with_syntax_error_in_real_file_raises(self, tmp_path):
+        """A config file with a Python syntax error fails loudly, no fallback."""
         override_file = tmp_path / "bad_config.py"
         _write_override_config(override_file, "QDRANT_PORT = !!invalid!!\n")
 
         fake_base = _make_fake_base_config()
         with _patch_base_import(fake_base):
-            result = get_config(config_path=str(override_file))
+            with pytest.raises(RuntimeError, match="is broken") as excinfo:
+                get_config(config_path=str(override_file))
 
-        assert result is fake_base
-        mock_warn.assert_called_once()
+        assert isinstance(excinfo.value.__cause__, SyntaxError)
+        assert str(override_file) in str(excinfo.value)
 
 
 # ────────────────────────────────────────────────

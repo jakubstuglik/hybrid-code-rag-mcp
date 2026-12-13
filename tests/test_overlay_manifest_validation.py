@@ -181,12 +181,14 @@ def env(tmp_path, monkeypatch):
     mod = load_index_rag(cfg)
     client = FakeQdrantClient()
     warnings: list[str] = []
+    real_labels = mod._main_branch_labels  # before the fixture stubs it out
     monkeypatch.setattr(mod, "get_qdrant_client", lambda c: client)
     monkeypatch.setattr(mod, "_main_branch_labels", lambda: set())
     monkeypatch.setattr(mod, "log_warn", lambda msg="": warnings.append(str(msg)))
     monkeypatch.setattr(mod, "log", lambda msg="": None)
     return types.SimpleNamespace(
-        mod=mod, index=Path(cfg.get_index_path()), client=client, warnings=warnings
+        mod=mod, index=Path(cfg.get_index_path()), client=client, warnings=warnings,
+        real_main_branch_labels=real_labels,
     )
 
 
@@ -901,3 +903,36 @@ class TestCorruptOverlayRebuild:
         assert overlay_manifest_problem(data) is None
         assert data["overlay_signature"] == "sig-1"
         assert len(env.warnings) == 1
+
+
+class TestPurgeRefusesUnknownMainBranches:
+    """``_purge_corrupt_overlay_manifest`` refuses every delete when
+    ``_main_branch_labels`` returns ``None`` (main branches unknown)."""
+
+    def test_unknown_main_branches_keep_the_manifest_and_skip_qdrant(
+        self, env, monkeypatch
+    ):
+        import config_loader
+
+        def boom(cfg):
+            raise RuntimeError("broken config")
+
+        monkeypatch.setattr(config_loader, "get_repo_groups", boom)
+        monkeypatch.setattr(env.mod, "_main_branch_labels", env.real_main_branch_labels)
+        # Would be purged when the labels were a known set without this branch.
+        path = env.mod._get_branch_manifest_path("feature/x")
+        path.write_text(json.dumps({"branch": "feature/x", "files": None}), encoding="utf-8")
+        before = path.read_bytes()
+
+        result = env.mod._purge_corrupt_overlay_manifest("feature/x", "[branch]", "corrupt")
+
+        assert result is None  # the skip-the-overlay signal
+        assert path.exists() and path.read_bytes() == before  # kept, untouched
+        assert env.client.delete_calls == []
+        # One warning from the label resolution, one refusing the delete.
+        assert len(env.warnings) == 2
+        assert "Could not resolve main branch labels" in env.warnings[0]
+        assert str(path) in env.warnings[1]
+        assert "'feature/x'" in env.warnings[1]
+        assert "Delete refused" in env.warnings[1]
+        assert "The manifest is kept" in env.warnings[1]

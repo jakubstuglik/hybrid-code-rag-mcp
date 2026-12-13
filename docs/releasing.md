@@ -4,7 +4,9 @@ A push of a tag matching `v*` (for example `v0.25.0`) runs
 [`.github/workflows/publish.yml`](../.github/workflows/publish.yml). That
 workflow builds the sdist and wheel with `uv build`, publishes them to
 PyPI with trusted publishing (no API tokens), and attaches the `dist/`
-files to the GitHub Release for that tag.
+files to the GitHub Release for that tag. The workflow now enforces
+green tests and that the tag must equal `v` plus `__version__` in
+`src/shared/version.py`.
 
 Do this one-time setup on PyPI before the first tagged release.
 

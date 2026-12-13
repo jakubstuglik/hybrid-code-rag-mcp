@@ -1319,18 +1319,31 @@ def _purge_corrupt_overlay_manifest(
     - the label is a main-branch label (``_main_branch_labels``): its points
       cannot be told apart from main-branch points, so no delete runs and the
       corrupted manifest is kept;
+    - the main branches are unknown (``_main_branch_labels`` returns ``None``):
+      deletion is refused for the same reason and the corrupted manifest is
+      kept;
     - the label-only Qdrant delete fails: one more warning is logged, the
       corrupted manifest is kept untouched so the next run retries.
 
     Safety invariant: a successful purge deletes only points with
     ``branch == feature_branch`` (``_delete_overlay_points_by_label``) — it
     does not match main-branch points (different label, or no ``branch``
-    field) or any other overlay's points. A main-branch label is refused and
-    a failed delete never replaces the manifest; the file is only overwritten
-    later, by the caller's normal save path, after the Qdrant work.
+    field) or any other overlay's points. A main-branch label and unknown
+    main branches (``None``) are refused and a failed delete never replaces
+    the manifest; the file is only overwritten later, by the caller's normal
+    save path, after the Qdrant work.
     """
     path = _get_branch_manifest_path(feature_branch)
-    if feature_branch in _main_branch_labels():
+    main_labels = _main_branch_labels()
+    if main_labels is None:
+        log_warn(
+            f"{log_prefix} Corrupt overlay manifest {path}: {reason}. "
+            f"Delete refused: main branch labels are unknown, so "
+            f"'{feature_branch}' cannot be proven safe to delete. "
+            f"The manifest is kept."
+        )
+        return None
+    if feature_branch in main_labels:
         log_warn(
             f"{log_prefix} Corrupt overlay manifest {path}: {reason}. "
             f"Delete refused: '{feature_branch}' is a main-branch label, so its "
@@ -1454,7 +1467,9 @@ def _delete_overlay_points_by_label(client, branch_label: str) -> None:
     points (they carry a different label, or no ``branch`` field) and never
     matches another overlay's points. Never pass a main-branch label: those
     points are indistinguishable from main-branch points (see
-    ``_main_branch_labels``); callers must refuse such labels before calling.
+    ``_main_branch_labels``); callers must refuse such labels — and every
+    label while ``_main_branch_labels`` returns ``None`` (main branches
+    unknown) — before calling.
     """
     from qdrant_client import models
 
@@ -2269,15 +2284,21 @@ def run_branch_overlay_indexing() -> None:
     _cleanup_stale_branches(configured_branches)
 
 
-def _main_branch_labels() -> set[str]:
-    """``branch`` labels of main-branch points (each git repo's main branch)."""
+def _main_branch_labels() -> set[str] | None:
+    """``branch`` labels of main-branch points (each git repo's main branch).
+
+    Returns ``None`` when the main branches cannot be resolved — an explicit
+    fail-closed sentinel meaning "main branches unknown". Callers must treat
+    ``None`` as "refuse every delete and keep every manifest", never as an
+    empty label set.
+    """
     try:
         from config_loader import get_repo_groups
 
         return {g["main_branch"] for g in get_repo_groups(config) if g.get("main_branch")}
-    except Exception as exc:  # noqa: BLE001  # a bad config is reported and treated as "no main branches"
+    except Exception as exc:  # noqa: BLE001  # fail-closed: None makes every caller refuse deletion
         log_warn(f"Could not resolve main branch labels: {exc}")
-        return set()
+        return None
 
 
 def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
@@ -2302,8 +2323,11 @@ def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
     (unreadable JSON, non-object root, missing, non-string or empty
     ``branch``), still-configured overlays (the indexing path rebuilds them;
     cleanup must not race it) and main-branch labels are kept with one
-    warning each and zero Qdrant calls. A failed delete keeps the manifest
-    untouched — never rewritten as a valid one — so the next run retries.
+    warning each and zero Qdrant calls. When ``_main_branch_labels`` returns
+    ``None`` (main branches unknown), every delete is refused: the function
+    logs one warning and returns immediately, keeping every manifest and
+    making zero Qdrant calls. A failed delete keeps the manifest untouched —
+    never rewritten as a valid one — so the next run retries.
     """
     from qdrant_client import models
     from shared.overlay import (
@@ -2314,6 +2338,14 @@ def _cleanup_stale_branches(configured_branches: set[tuple[str, str]]) -> None:
 
     index_path = Path(config.get_index_path()).resolve()
     main_labels = _main_branch_labels()
+    if main_labels is None:
+        # Fail-closed: with main branches unknown no label can be proven safe
+        # to delete, so every delete below is refused and every manifest kept.
+        log_warn(
+            "Main branch labels are unknown: deletion refused; no stale branch "
+            "or tag overlay is removed and every manifest is kept."
+        )
+        return
 
     # Find all branch manifest files
     for manifest_file in index_path.glob("index_manifest_branch_*.json"):

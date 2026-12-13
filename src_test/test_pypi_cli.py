@@ -9,9 +9,6 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("typer")
-pytest.importorskip("questionary")
-
 from typer.testing import CliRunner
 
 from hybrid_code_rag_mcp import clients, configgen, engine, paths, qdrant_bin

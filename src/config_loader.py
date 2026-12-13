@@ -97,9 +97,16 @@ def get_config(config_path: str = None, config_name: str = None) -> types.Module
         override_mod = module_from_spec(spec)
         try:
             spec.loader.exec_module(override_mod)
-        except Exception as e:  # noqa: BLE001  # a broken override file falls back to the base config
-            log_warn(f"[config_loader] Error loading {override_path}: {e}")
-            return base_config
+        except Exception as e:
+            # A broken override file must not fall back to the base config:
+            # the user asked for this config, so failing loudly is the only
+            # safe option. The error is re-raised with the cause chained.
+            raise RuntimeError(
+                f"[config_loader] Project config is broken: {override_path}\n"
+                f"  Failed to execute the file: {e}\n"
+                f"  The base config.py does not replace a broken project config.\n"
+                f"  Fix the file or choose a different config."
+            ) from e
 
         merged = types.ModuleType("config")
         merged.__dict__.update(base_config.__dict__)

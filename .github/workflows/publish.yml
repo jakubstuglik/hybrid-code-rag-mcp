@@ -13,8 +13,15 @@ permissions:
   contents: read
 
 jobs:
+  test:
+    name: Test suite
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+
   publish:
     name: Build and publish
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: pypi
@@ -27,6 +34,28 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Verify tag matches __version__ in src/shared/version.py
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+
+          text = open("src/shared/version.py", encoding="utf-8").read()
+          match = re.search(r"""^__version__\s*=\s*["']([^"']+)["']""", text, re.MULTILINE)
+          if match is None:
+              sys.exit("No __version__ assignment found in src/shared/version.py")
+          version = match.group(1)
+          ref = os.environ.get("GITHUB_REF_NAME", "")
+          expected = f"v{version}"
+          if ref != expected:
+              sys.exit(
+                  f"Release tag {ref!r} does not match __version__ {version!r} in "
+                  f"src/shared/version.py; the tag must be {expected}"
+              )
+          print(f"Tag {ref} matches __version__ {version}")
+          PY
 
       - name: Build sdist and wheel
         run: uv build
