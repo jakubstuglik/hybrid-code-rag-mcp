@@ -27,13 +27,28 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-14
+
 ### Changed
+- The release workflow attaches only the wheel and the sdist to the GitHub Release, and a
+  release is published only when the test suite passed, including the CLI tests.
 - **Config change required:** an explicit `main_branch` on a `git_repo` entry in
   `SOURCE_DIRS` that is empty, blank or not a string is rejected when the config is
   loaded (`RuntimeError`). Previously a blank value was ignored. Omit the key to keep
   the default `master`.
 
 ### Fixed
+- A branch overlay manifest (`index_manifest_branch_*.json`) that is not a JSON object, has no
+  `branch` field or has a field of the wrong type is skipped with a warning that names the
+  file and the reason, in the indexer, the stale-branch cleanup, `get_index_state` and the
+  branch tombstone lookup. The other overlay manifests are still processed.
+- When the manifest of a branch overlay is corrupted, the next overlay run deletes the
+  points that carry that overlay's label, rebuilds every file of the current diff against
+  the base and writes a new manifest only after the delete succeeded. Before, points of
+  files that were no longer in the diff stayed in Qdrant. The stale-branch cleanup does
+  the same label-only delete when the label is unambiguous, is not an active configured
+  overlay and is not a main-branch name, and removes the manifest only after the delete
+  succeeded.
 - A `main_branch` value with surrounding whitespace is stripped before it is used as
   a label or for overlay comparisons. ` master ` becomes `master`, and a tab or
   newline around `develop` becomes `develop`. A value that is blank after stripping
@@ -1009,7 +1024,8 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 - Qdrant backend with hybrid dense + sparse (BM25-style) search, incremental
   refresh driven by a manifest, path mapping and path excludes.
 
-[Unreleased]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.27.0...HEAD
+[Unreleased]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.28.0...HEAD
+[0.28.0]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.24.0...v0.25.0
