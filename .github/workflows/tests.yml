@@ -38,6 +38,8 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  # Callable so publish.yml runs this suite as a release gate.
+  workflow_call:
 
 permissions:
   contents: read
@@ -52,7 +54,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -60,7 +62,7 @@ jobs:
           python-version: "3.12"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
 
@@ -81,6 +83,10 @@ jobs:
           fi
           uv pip install -r requirements/requirements.txt \
             -r requirements/requirements_dev.txt
+          # Single source of truth: the constraint file the sed above rewrote.
+          # It pulls the CLI packages from pyproject.toml and must not add a
+          # second onnxruntime.
+          uv pip install -c requirements/requirements.txt -e .
 
       - name: Lint (ruff)
         run: |

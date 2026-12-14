@@ -155,3 +155,45 @@ def test_asearch_without_branch_merges_symbol_candidates(monkeypatch):
         0.9, 0.4, 0.7, 0.2, 0.3, 0.2, 0.2, 0.2, 0.2,
     ]
     assert not any("branch dedup:" in line for line in lines)
+
+
+def test_main_branch_strip_consistent_across_paths():
+    """REGRESSION: indexer and search filter must strip main_branch identically.
+
+    A config with main_branch " master " must yield the same stripped label
+    in the indexer path (config_loader.get_repo_groups), the search filter path
+    (shared.branch_dedup.get_main_branch_name) and the search tool label
+    (shared.search._resolve_main_branch).
+    """
+    from config_loader import get_repo_groups
+    from shared.branch_dedup import get_main_branch_name
+
+    cfg = types.SimpleNamespace(
+        SOURCE_DIRS=[
+            {
+                "type": "git_repo",
+                "path": "repo",
+                "main_branch": " master ",
+                "sources": [{"path": "src", "extensions": [".py"]}],
+            }
+        ],
+    )
+
+    # Search filter path
+    search_label = get_main_branch_name(cfg)
+    assert search_label == "master", f"search path: expected 'master', got {search_label!r}"
+
+    # Indexer path
+    groups = get_repo_groups(cfg)
+    assert len(groups) == 1
+    indexer_label = groups[0]["main_branch"]
+    assert indexer_label == "master", f"indexer path: expected 'master', got {indexer_label!r}"
+
+    # Both must match
+    assert search_label == indexer_label, "search and indexer paths must strip identically"
+
+    # Search tool label: a git_repo source short-circuits to get_main_branch_name,
+    # so the index and state provider are never touched.
+    tool_label = asyncio.run(search_mod._resolve_main_branch(None, cfg, None))
+    assert tool_label == indexer_label, f"search tool label: expected 'master', got {tool_label!r}"
+    assert tool_label == search_label, "search tool label and search filter must strip identically"

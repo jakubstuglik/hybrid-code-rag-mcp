@@ -296,5 +296,8 @@ def get_main_branch_name(config) -> str:
     source_dirs = getattr(config, "SOURCE_DIRS", [])
     for entry in source_dirs:
         if entry.get("type") == "git_repo":
-            return entry.get("main_branch", "master")
+            raw = entry.get("main_branch", "master")
+            if isinstance(raw, str) and raw.strip():
+                return raw.strip()
+            return raw
     return "master"

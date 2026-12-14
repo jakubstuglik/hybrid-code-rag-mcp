@@ -4,7 +4,10 @@ A push of a tag matching `v*` (for example `v0.25.0`) runs
 [`.github/workflows/publish.yml`](../.github/workflows/publish.yml). That
 workflow builds the sdist and wheel with `uv build`, publishes them to
 PyPI with trusted publishing (no API tokens), and attaches the `dist/`
-files to the GitHub Release for that tag.
+files to the GitHub Release for that tag. The workflow does not publish
+unless the tests passed, the tag equals `v` plus `__version__` in
+`src/shared/version.py`, and `CHANGELOG.md` has a `## [X.Y.Z]` heading
+for that version. The tag and changelog check runs before the tests.
 
 Do this one-time setup on PyPI before the first tagged release.
 

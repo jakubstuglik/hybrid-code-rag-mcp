@@ -13,8 +13,54 @@ permissions:
   contents: read
 
 jobs:
+  check-release:
+    name: Check release tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Verify tag matches __version__ and CHANGELOG heading
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+
+          text = open("src/shared/version.py", encoding="utf-8").read()
+          match = re.search(r"""^__version__\s*=\s*["']([^"']+)["']""", text, re.MULTILINE)
+          if match is None:
+              sys.exit("No __version__ assignment found in src/shared/version.py")
+          version = match.group(1)
+          ref = os.environ.get("GITHUB_REF_NAME", "")
+          expected = f"v{version}"
+          if ref != expected:
+              sys.exit(
+                  f"Release tag {ref!r} does not match __version__ {version!r} in "
+                  f"src/shared/version.py; the tag must be {expected}"
+              )
+          changelog = open("CHANGELOG.md", encoding="utf-8").read()
+          heading = re.compile(r"^## \[" + re.escape(version) + r"\]", re.MULTILINE)
+          if not heading.search(changelog):
+              sys.exit(
+                  f"CHANGELOG.md has no '## [{version}]' heading; add one for the "
+                  f"release before tagging"
+              )
+          print(f"Tag {ref} matches __version__ {version} and CHANGELOG.md")
+          PY
+
+  test:
+    name: Test suite
+    needs: check-release
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+
   publish:
     name: Build and publish
+    needs: [check-release, test]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: pypi

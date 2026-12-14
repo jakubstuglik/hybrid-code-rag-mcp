@@ -18,6 +18,12 @@ read) and the file is removed only after the delete succeeds; a failed delete
 keeps the file untouched. The other overlay manifests are still processed,
 whatever order ``glob`` returns them in. The real function runs against a
 temporary index folder; Qdrant is faked.
+
+The ``--clear`` body (``clear_collection_and_local_files``) is fail-closed
+too: when ``delete_collection`` fails with a real error the exception
+propagates and the manifest, branch manifests, journals and the SQLite file
+all stay put; a successful delete removes every one of them.  A missing
+collection is success and local files are still removed.
 """
 
 from __future__ import annotations
@@ -28,6 +34,9 @@ from pathlib import Path
 
 import pytest
 from qdrant_client import models
+from qdrant_client.http.exceptions import UnexpectedResponse
+
+from shared.pending_points import JOURNAL_SUFFIX
 
 from src_test._index_rag_loader import FakeQdrantClient, load_index_rag, make_fake_config
 
@@ -40,12 +49,14 @@ def env(tmp_path, monkeypatch):
     mod = load_index_rag(cfg)
     client = FakeQdrantClient()
     warnings: list[str] = []
+    real_labels = mod._main_branch_labels  # before the fixture stubs it out
     monkeypatch.setattr(mod, "get_qdrant_client", lambda c: client)
     monkeypatch.setattr(mod, "_main_branch_labels", lambda: set())
     monkeypatch.setattr(mod, "log_warn", lambda msg="": warnings.append(str(msg)))
     monkeypatch.setattr(mod, "log", lambda msg="": None)
     return types.SimpleNamespace(
-        mod=mod, index=Path(cfg.get_index_path()), client=client, warnings=warnings
+        mod=mod, index=Path(cfg.get_index_path()), client=client, warnings=warnings,
+        real_main_branch_labels=real_labels,
     )
 
 
@@ -484,3 +495,252 @@ class TestWellFormedManifestsUnchanged:
         assert not stale.exists()
         assert env.warnings == []
         assert env.client.delete_calls  # the label sweep (and ids, if any) ran
+
+
+class TestMainBranchLabelsFailClosed:
+    """``_main_branch_labels`` returns ``None`` when the main branches cannot
+    be resolved, and every deletion path then refuses and keeps the manifests."""
+
+    def _make_labels_unresolvable(self, env, monkeypatch):
+        """Real ``_main_branch_labels`` + a ``get_repo_groups`` that raises."""
+        import config_loader
+
+        def boom(cfg):
+            raise RuntimeError("broken config")
+
+        monkeypatch.setattr(config_loader, "get_repo_groups", boom)
+        monkeypatch.setattr(env.mod, "_main_branch_labels", env.real_main_branch_labels)
+
+    def test_returns_none_when_repo_groups_raise(self, env, monkeypatch):
+        self._make_labels_unresolvable(env, monkeypatch)
+        assert env.mod._main_branch_labels() is None
+        assert any("Could not resolve main branch labels" in w for w in env.warnings)
+
+    def test_returns_the_label_set_on_success(self, env, monkeypatch):
+        import config_loader
+
+        groups = [
+            {"main_branch": "master"},
+            {"main_branch": "develop"},
+        ]
+        monkeypatch.setattr(config_loader, "get_repo_groups", lambda cfg: groups)
+        monkeypatch.setattr(env.mod, "_main_branch_labels", env.real_main_branch_labels)
+        assert env.mod._main_branch_labels() == {"master", "develop"}
+
+    def test_padded_main_branch_labels_are_stripped(self, env, monkeypatch):
+        """Padded names yield the stripped labels, not the padded strings."""
+        import config_loader
+
+        groups = [
+            {"main_branch": " master "},
+            {"main_branch": "\tdevelop\n"},
+        ]
+        monkeypatch.setattr(config_loader, "get_repo_groups", lambda cfg: groups)
+        monkeypatch.setattr(env.mod, "_main_branch_labels", env.real_main_branch_labels)
+        assert env.mod._main_branch_labels() == {"master", "develop"}
+
+    @pytest.mark.parametrize(
+        "group",
+        [
+            pytest.param({"main_branch": ""}, id="empty"),
+            pytest.param({"main_branch": "  "}, id="whitespace"),
+            pytest.param({"main_branch": None}, id="none"),
+            pytest.param({}, id="missing"),
+        ],
+    )
+    def test_blank_or_missing_main_branch_returns_none(self, env, monkeypatch, group):
+        """A blank, whitespace-only, None or missing label is unknown (None)."""
+        import config_loader
+
+        monkeypatch.setattr(config_loader, "get_repo_groups", lambda cfg: [group])
+        monkeypatch.setattr(env.mod, "_main_branch_labels", env.real_main_branch_labels)
+        assert env.mod._main_branch_labels() is None
+
+    def test_mix_of_valid_and_blank_groups_returns_none(self, env, monkeypatch):
+        """One blank group poisons the whole set: None, never a partial set."""
+        import config_loader
+
+        groups = [
+            {"main_branch": "master"},
+            {"main_branch": "  "},
+            {"main_branch": "develop"},
+        ]
+        monkeypatch.setattr(config_loader, "get_repo_groups", lambda cfg: groups)
+        monkeypatch.setattr(env.mod, "_main_branch_labels", env.real_main_branch_labels)
+        assert env.mod._main_branch_labels() is None
+
+    @pytest.mark.parametrize("blank", ["", "  "])
+    def test_blank_main_branch_refuses_every_delete_and_keeps_manifests(
+        self, env, monkeypatch, blank
+    ):
+        """A blank main_branch makes labels unknown: cleanup refuses all deletes."""
+        import config_loader
+
+        monkeypatch.setattr(
+            config_loader,
+            "get_repo_groups",
+            lambda cfg: [{"repo_path": "repo", "main_branch": blank}],
+        )
+        monkeypatch.setattr(env.mod, "_main_branch_labels", env.real_main_branch_labels)
+        # Both manifests would be deleted when the labels were a known set
+        # without this branch: the corrupt one by the label-only purge,
+        # the well-formed one by the ids batch plus the label sweep.
+        corrupt = _write(env.index, "bad", json.dumps({"branch": "stale-x", "files": None}))
+        stale = _write(env.index, "gone", _overlay("old-feature", ["id1"]))
+        env.mod._cleanup_stale_branches(set())
+        assert corrupt.exists() and stale.exists()
+        assert env.client.delete_calls == []
+        # The label resolver stays silent; cleanup logs the refusal once.
+        assert len(env.warnings) == 1
+        assert "Main branch labels are unknown" in env.warnings[0]
+        assert "deletion refused" in env.warnings[0]
+
+    def test_unknown_main_branches_refuse_every_delete_and_keep_manifests(
+        self, env, monkeypatch
+    ):
+        self._make_labels_unresolvable(env, monkeypatch)
+        # Both manifests would be deleted when the labels were a known set
+        # without their branches: the corrupt one by the label-only purge,
+        # the well-formed one by the ids batch plus the label sweep.
+        corrupt = _write(env.index, "bad", json.dumps({"branch": "stale-x", "files": None}))
+        stale = _write(env.index, "gone", _overlay("old-feature", ["id1"]))
+        env.mod._cleanup_stale_branches(set())
+        assert corrupt.exists() and stale.exists()
+        assert env.client.delete_calls == []
+        # One warning from the label resolution, one refusing the deletion.
+        assert len(env.warnings) == 2
+        assert "Could not resolve main branch labels" in env.warnings[0]
+        assert "Main branch labels are unknown" in env.warnings[1]
+        assert "deletion refused" in env.warnings[1]
+
+
+class _ClearClient:
+    """Fake Qdrant client for the --clear body: records the delete call."""
+
+    def __init__(self, fail: bool = False, result: bool | None = True, exc: Exception | None = None) -> None:
+        self._fail = fail
+        self._result = result
+        self._exc = exc
+        self.deleted: list[str] = []
+
+    def delete_collection(self, collection_name: str) -> bool | None:
+        if self._exc is not None:
+            raise self._exc
+        if self._fail:
+            raise RuntimeError("simulated collection delete failure")
+        self.deleted.append(collection_name)
+        return self._result
+
+
+def _make_local_files(env) -> tuple[Path, Path, Path, Path]:
+    """Manifest, one branch manifest, one journal and the SQLite file."""
+    manifest = env.index / "index_manifest.json"
+    manifest.write_text(json.dumps({"files": {}}), encoding="utf-8")
+    branch = _write(env.index, "old", _overlay("old-feature", ["id1"]))
+    journal = env.index / ("index_manifest" + JOURNAL_SUFFIX)
+    journal.write_text("", encoding="utf-8")
+    sqlite_path = env.mod.get_sqlite_path(str(env.index))
+    sqlite_path.write_bytes(b"")
+    return manifest, branch, journal, sqlite_path
+
+
+class TestClearCollectionAndLocalFiles:
+    """The --clear body is fail-closed around the collection delete: a real
+    error propagates and every local file stays; a missing collection is
+    success and local files are still removed."""
+
+    def test_failed_delete_raises_and_keeps_every_local_file(self, env):
+        files = _make_local_files(env)
+        client = _ClearClient(fail=True)
+        with pytest.raises(RuntimeError):
+            env.mod.clear_collection_and_local_files(client)
+        for path in files:
+            assert path.exists(), f"{path.name} must survive a failed delete"
+        assert client.deleted == []
+
+    def test_successful_delete_removes_every_local_file(self, env, monkeypatch):
+        files = _make_local_files(env)
+        client = _ClearClient()
+        lines: list[str] = []
+        monkeypatch.setattr(env.mod, "log", lambda msg="": lines.append(str(msg)))
+        env.mod.clear_collection_and_local_files(client)
+        assert client.deleted == [env.mod.config.COLLECTION_NAME]
+        for path in files:
+            assert not path.exists(), f"{path.name} must be removed on success"
+        assert any(f"Deleted collection '{env.mod.config.COLLECTION_NAME}'" in line for line in lines)
+
+    def test_successful_delete_without_manifest_does_not_raise(self, env):
+        client = _ClearClient()
+        env.mod.clear_collection_and_local_files(client)
+        assert client.deleted == [env.mod.config.COLLECTION_NAME]
+
+    def test_missing_collection_is_success_and_local_files_are_removed(self, env, monkeypatch):
+        exc = UnexpectedResponse(
+            status_code=404,
+            reason_phrase="Not Found",
+            content=b"Collection `x` doesn't exist",
+            headers={},
+        )
+        files = _make_local_files(env)
+        client = _ClearClient(exc=exc)
+        lines: list[str] = []
+        monkeypatch.setattr(env.mod, "log", lambda msg="": lines.append(str(msg)))
+        env.mod.clear_collection_and_local_files(client)  # no raise
+        for path in files:
+            assert not path.exists(), f"{path.name} must be removed when the collection is missing"
+        assert client.deleted == []
+        assert not any("Deleted collection" in line for line in lines)
+        assert any("does not exist" in line for line in lines)
+
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            pytest.param(
+                UnexpectedResponse(
+                    status_code=500,
+                    reason_phrase="Internal Server Error",
+                    content=b"Collection `x` is broken",
+                    headers={},
+                ),
+                id="status-500",
+            ),
+            pytest.param(ConnectionError("connection refused"), id="connection-error"),
+            pytest.param(AssertionError("Delete collection returned None"), id="assert-result-none"),
+            pytest.param(
+                UnexpectedResponse(status_code=404, reason_phrase="Not Found", content=b"404 Not Found", headers={}),
+                id="bare-404",
+            ),
+        ],
+    )
+    def test_real_delete_error_raises_and_keeps_every_local_file(self, env, exc):
+        files = _make_local_files(env)
+        client = _ClearClient(exc=exc)
+        with pytest.raises(type(exc)):
+            env.mod.clear_collection_and_local_files(client)
+        for path in files:
+            assert path.exists(), f"{path.name} must survive a failed delete"
+        assert client.deleted == []
+
+    def test_falsy_delete_result_still_removes_local_files(self, env, monkeypatch):
+        files = _make_local_files(env)
+        client = _ClearClient(result=False)
+        lines: list[str] = []
+        monkeypatch.setattr(env.mod, "log", lambda msg="": lines.append(str(msg)))
+        env.mod.clear_collection_and_local_files(client)
+        for path in files:
+            assert not path.exists(), f"{path.name} must be removed on a falsy delete result"
+        assert client.deleted == [env.mod.config.COLLECTION_NAME]
+        assert not any("Deleted collection" in line for line in lines)
+        assert any("Nothing was deleted" in line for line in lines)
+
+    def test_none_delete_result_is_unknown_and_keeps_every_local_file(self, env, monkeypatch):
+        files = _make_local_files(env)
+        client = _ClearClient(result=None)
+        lines: list[str] = []
+        monkeypatch.setattr(env.mod, "log", lambda msg="": lines.append(str(msg)))
+        with pytest.raises(RuntimeError):
+            env.mod.clear_collection_and_local_files(client)
+        for path in files:
+            assert path.exists(), f"{path.name} must survive an unknown delete result"
+        assert any("unknown" in line for line in env.warnings)
+        assert not any("Nothing was deleted" in line for line in lines)
