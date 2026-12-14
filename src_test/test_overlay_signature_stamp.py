@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 import shared.git_ops as git_ops
+import shared.overlay as overlay
 from src_test._index_rag_loader import FakeQdrantClient, load_index_rag, make_fake_config
 
 
@@ -170,6 +171,44 @@ def test_falsy_temp_dir_does_not_delete_manifest_file(env):
     env.mod.run_branch_overlay_indexing()
     assert client.delete_calls == []
     assert stamps[-1]["signature"] is None
+
+
+def test_git_read_failure_does_not_abort_the_run(env):
+    client = FakeQdrantClient()
+    stamps, _ = _setup(
+        env, changes=[("M", "a.py")], old_keys=["a.py"], client=client
+    )
+    cleaned: list = []
+    env.mp.setattr(
+        env.mod, "_cleanup_stale_branches", lambda configured: cleaned.append(configured)
+    )
+
+    def _read_fail(_repo, _ref, _paths):
+        raise RuntimeError("git read down")
+
+    env.mp.setattr(git_ops, "read_files_to_temp_dir", _read_fail)
+    env.mod.run_branch_overlay_indexing()
+    assert client.delete_calls == []
+    assert stamps[-1]["signature"] is None
+    assert cleaned  # cleanup ran: the function did not abort before it
+
+
+def test_diff_failure_does_not_abort_the_run(env):
+    client = FakeQdrantClient()
+    stamps, _ = _setup(env, changes=[("A", "a.py")], client=client)
+    cleaned: list = []
+    env.mp.setattr(
+        env.mod, "_cleanup_stale_branches", lambda configured: cleaned.append(configured)
+    )
+
+    def _diff_fail(*_args, **_kwargs):
+        raise RuntimeError("diff down")
+
+    env.mp.setattr(overlay, "diff_overlay", _diff_fail)
+    env.mod.run_branch_overlay_indexing()
+    assert stamps == []  # no stamp at all: the overlay was skipped before indexing
+    assert client.delete_calls == []
+    assert cleaned
 
 
 def test_missing_temp_file_among_readable_does_not_delete_manifest_file(env):

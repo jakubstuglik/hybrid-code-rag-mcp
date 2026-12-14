@@ -77,6 +77,16 @@ ALLOWED = {
         "upsert_in_batches._send",
         0,
     ): "too-large batches are split and retried; a single point or a non-size error is re-raised",
+    (
+        "src/shared/qdrant_errors.py",
+        "_is_grpc_not_found",
+        0,
+    ): "if code() raises the status is not NOT_FOUND, so returning False is correct; the caller reports the original exception",
+    (
+        "src/shared/qdrant_errors.py",
+        "_is_grpc_not_found",
+        1,
+    ): "if code() raises the status is not NOT_FOUND, so returning False is correct; the caller reports the original exception",
 }
 
 # Critical modules where a broad handler with a path that does not raise is
@@ -116,16 +126,26 @@ FAIL_OPEN_ALLOWED = {
         "src/index_rag.py",
         "run_branch_overlay_indexing",
         0,
-    ): "the hash-failed file is not deleted and the success signature is not stored; the next run retries",
+    ): "a failed diff skips this overlay; no points are deleted and no success signature is stored; later overlays still run",
     (
         "src/index_rag.py",
         "run_branch_overlay_indexing",
         1,
-    ): "a failed count forces a full re-index; the overlay is not marked up to date",
+    ): "a failed git read leaves no temp dir, so unread files are not deleted and no success signature is stored",
     (
         "src/index_rag.py",
         "run_branch_overlay_indexing",
         2,
+    ): "the hash-failed file is not deleted and the success signature is not stored; the next run retries",
+    (
+        "src/index_rag.py",
+        "run_branch_overlay_indexing",
+        3,
+    ): "a failed count forces a full re-index; the overlay is not marked up to date",
+    (
+        "src/index_rag.py",
+        "run_branch_overlay_indexing",
+        4,
     ): "failed deletes keep the manifest entries and no success signature is stored; the next run retries",
     (
         "src/index_rag.py",

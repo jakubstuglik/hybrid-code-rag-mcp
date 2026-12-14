@@ -50,6 +50,18 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 - A branch overlay that includes a file which cannot be read or hashed does not store
   a success signature. That file's existing points are not deleted. The next run
   retries the overlay.
+- The search filter strips `main_branch` from `SOURCE_DIRS` the same way the
+  indexer does: surrounding whitespace no longer changes the branch label used
+  to filter search results by branch.
+- `--clear` aborts when `delete_collection` returns an unknown result (`None`):
+  a warning is logged and `RuntimeError` is raised; the local manifest, branch
+  manifests, journals and the SQLite file stay in place.
+- A missing collection is recognised only from a Qdrant HTTP 404 whose body says
+  the collection is missing, or from a gRPC `NOT_FOUND`. A plain exception whose
+  text merely mentions a collection is no longer treated as a missing collection.
+- A git read or diff error on one overlay no longer aborts the rest of the run:
+  that overlay is skipped with a warning, its existing points are not deleted and
+  no success signature is stored, so the next run retries it.
 
 ## [0.27.0] - 2026-12-09
 

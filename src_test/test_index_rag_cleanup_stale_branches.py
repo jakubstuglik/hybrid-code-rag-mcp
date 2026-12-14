@@ -617,13 +617,13 @@ class TestMainBranchLabelsFailClosed:
 class _ClearClient:
     """Fake Qdrant client for the --clear body: records the delete call."""
 
-    def __init__(self, fail: bool = False, result: bool = True, exc: Exception | None = None) -> None:
+    def __init__(self, fail: bool = False, result: bool | None = True, exc: Exception | None = None) -> None:
         self._fail = fail
         self._result = result
         self._exc = exc
         self.deleted: list[str] = []
 
-    def delete_collection(self, collection_name: str) -> bool:
+    def delete_collection(self, collection_name: str) -> bool | None:
         if self._exc is not None:
             raise self._exc
         if self._fail:
@@ -731,3 +731,16 @@ class TestClearCollectionAndLocalFiles:
             assert not path.exists(), f"{path.name} must be removed on a falsy delete result"
         assert client.deleted == [env.mod.config.COLLECTION_NAME]
         assert not any("Deleted collection" in line for line in lines)
+        assert any("Nothing was deleted" in line for line in lines)
+
+    def test_none_delete_result_is_unknown_and_keeps_every_local_file(self, env, monkeypatch):
+        files = _make_local_files(env)
+        client = _ClearClient(result=None)
+        lines: list[str] = []
+        monkeypatch.setattr(env.mod, "log", lambda msg="": lines.append(str(msg)))
+        with pytest.raises(RuntimeError):
+            env.mod.clear_collection_and_local_files(client)
+        for path in files:
+            assert path.exists(), f"{path.name} must survive an unknown delete result"
+        assert any("unknown" in line for line in env.warnings)
+        assert not any("Nothing was deleted" in line for line in lines)

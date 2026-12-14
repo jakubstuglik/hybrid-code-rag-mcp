@@ -1851,7 +1851,7 @@ def run_branch_overlay_indexing() -> None:
     deletes its points and manifest on the next run.
     """
     from config_loader import get_repo_groups
-    from shared.git_ops import GitError, read_files_to_temp_dir
+    from shared.git_ops import read_files_to_temp_dir
     from shared.overlay import (
         configured_overlays,
         diff_overlay,
@@ -1896,7 +1896,7 @@ def run_branch_overlay_indexing() -> None:
                     spec,
                     paths=git_prefixes if git_prefixes else None,
                 )
-            except GitError as exc:
+            except Exception as exc:  # noqa: BLE001  # a failed diff skips this overlay; the run continues
                 log_warn(f"Cannot diff {feature_branch} vs {main_branch}: {exc}")
                 continue
             if diff is None:
@@ -2060,9 +2060,13 @@ def run_branch_overlay_indexing() -> None:
             temp_dir = None
             try:
                 if git_paths_to_read:
-                    temp_dir = read_files_to_temp_dir(
-                        repo_path, read_at, git_paths_to_read
-                    )
+                    try:
+                        temp_dir = read_files_to_temp_dir(
+                            repo_path, read_at, git_paths_to_read
+                        )
+                    except Exception as exc:  # noqa: BLE001  # failed git read: no temp dir, so the file loop below fails closed
+                        log_warn(f"{label} Cannot read files for {feature_branch}: {exc}")
+                        temp_dir = None
 
                 # ── Build file states (like get_current_file_states but for branch) ──
                 branch_states: dict[str, dict] = {}
@@ -2074,8 +2078,11 @@ def run_branch_overlay_indexing() -> None:
                     if temp_dir:
                         full_path = Path(temp_dir) / git_path.replace("\\", "/")
                     else:
-                        # Files were requested but no temp dir came back: the
-                        # git read failed; fail closed for every file.
+                        # Fail closed for every falsy temp_dir: files were
+                        # requested but no temp dir came back, so the git read
+                        # failed. With only tombstones temp_dir stays None as
+                        # well, but then the files_to_index loop is empty and
+                        # this branch never runs.
                         overlay_failed = True
                         unreadable_keys.add(file_key)
                         continue
@@ -4662,18 +4669,30 @@ def clear_collection_and_local_files(client) -> None:
     A missing collection is not an error: the manifest, branch manifests, journals
     and the SQLite file are still removed. Any other delete error is re-raised
     and local files stay, so no point is orphaned and the next run can retry.
+    A ``None`` result is unknown, not "nothing was deleted": a warning is logged,
+    ``RuntimeError`` is raised and every local file stays.
     """
     log("Clearing vector collection and manifest...")
     try:
         result = client.delete_collection(collection_name=config.COLLECTION_NAME)
-        if result:
-            log(f"Deleted collection '{config.COLLECTION_NAME}'")
-        else:
-            log(f"Nothing was deleted from collection '{config.COLLECTION_NAME}'")
     except Exception as exc:  # only "collection missing" is not an error
         if not is_not_found_error(exc):
             raise
         log(f"Collection '{config.COLLECTION_NAME}' does not exist; nothing to delete")
+    else:
+        if result is None:
+            log_warn(
+                f"Delete collection '{config.COLLECTION_NAME}' returned an unknown "
+                f"result; keeping the local files"
+            )
+            raise RuntimeError(
+                f"delete_collection for '{config.COLLECTION_NAME}' returned None; "
+                "the result is unknown, so the local files are kept"
+            )
+        if result:
+            log(f"Deleted collection '{config.COLLECTION_NAME}'")
+        else:
+            log(f"Nothing was deleted from collection '{config.COLLECTION_NAME}'")
 
     manifest_path = get_manifest_path()
     if manifest_path.exists():

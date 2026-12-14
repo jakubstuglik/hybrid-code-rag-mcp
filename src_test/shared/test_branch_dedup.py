@@ -579,3 +579,59 @@ class TestGetMainBranchName:
             ]
         )
         assert branch_dedup_mod.get_main_branch_name(cfg) == "trunk"
+
+    def test_strips_padding_spaces(self):
+        """REGRESSION: main_branch with padded spaces must be stripped."""
+        cfg = _make_cfg(
+            SOURCE_DIRS=[
+                {"type": "git_repo", "main_branch": " master ", "path": "/repo"},
+            ]
+        )
+        assert branch_dedup_mod.get_main_branch_name(cfg) == "master"
+
+    def test_strips_tabs_and_newlines(self):
+        """REGRESSION: main_branch with tabs and newlines must be stripped."""
+        cfg = _make_cfg(
+            SOURCE_DIRS=[
+                {"type": "git_repo", "main_branch": "\tmain\n", "path": "/repo"},
+            ]
+        )
+        assert branch_dedup_mod.get_main_branch_name(cfg) == "main"
+
+    def test_blank_string_returns_blank(self):
+        """Blank string main_branch returns blank string (existing behaviour)."""
+        cfg = _make_cfg(
+            SOURCE_DIRS=[
+                {"type": "git_repo", "main_branch": "", "path": "/repo"},
+            ]
+        )
+        assert branch_dedup_mod.get_main_branch_name(cfg) == ""
+
+    def test_whitespace_only_returns_whitespace(self):
+        """Whitespace-only main_branch returns whitespace-only (existing behaviour)."""
+        cfg = _make_cfg(
+            SOURCE_DIRS=[
+                {"type": "git_repo", "main_branch": "   ", "path": "/repo"},
+            ]
+        )
+        assert branch_dedup_mod.get_main_branch_name(cfg) == "   "
+
+    def test_missing_key_returns_master(self):
+        """Missing main_branch key returns default 'master'."""
+        cfg = _make_cfg(
+            SOURCE_DIRS=[
+                {"type": "git_repo", "path": "/repo"},
+            ]
+        )
+        assert branch_dedup_mod.get_main_branch_name(cfg) == "master"
+
+    def test_non_string_returns_non_string(self):
+        """Non-string main_branch returns the non-string value (existing behaviour)."""
+        cfg = _make_cfg(
+            SOURCE_DIRS=[
+                {"type": "git_repo", "main_branch": 123, "path": "/repo"},
+            ]
+        )
+        result = branch_dedup_mod.get_main_branch_name(cfg)
+        assert result == 123
+        assert isinstance(result, int)
