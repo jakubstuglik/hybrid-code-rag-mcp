@@ -1308,7 +1308,7 @@ class TestMainBranchValidation:
         entry.update(extra_fields)
         return types.SimpleNamespace(SOURCE_DIRS=[entry])
 
-    @pytest.mark.parametrize("blank", ["", "   ", None, 5])
+    @pytest.mark.parametrize("blank", ["", "  ", "   ", None, 5])
     def test_explicit_blank_main_branch_is_rejected(self, blank):
         cfg = self._git_repo_cfg(main_branch=blank)
         with pytest.raises(RuntimeError, match="main_branch") as excinfo:
@@ -1328,6 +1328,19 @@ class TestMainBranchValidation:
         loader_module._validate_source_dirs_entries(cfg, "cfg.py")
         resolved = loader_module.resolve_source_entries(cfg)
         assert resolved[0]["_main_branch"] == "develop"
+
+    def test_padded_main_branch_is_stripped(self):
+        """Surrounding whitespace is stripped at resolve and group time."""
+        cfg = self._git_repo_cfg(main_branch=" master ")
+        loader_module._validate_source_dirs_entries(cfg, "cfg.py")
+        assert loader_module.resolve_source_entries(cfg)[0]["_main_branch"] == "master"
+        assert loader_module.get_repo_groups(cfg)[0]["main_branch"] == "master"
+
+    def test_padded_main_branch_with_tab_and_newline_is_stripped(self):
+        cfg = self._git_repo_cfg(main_branch="\tdevelop\n")
+        loader_module._validate_source_dirs_entries(cfg, "cfg.py")
+        assert loader_module.resolve_source_entries(cfg)[0]["_main_branch"] == "develop"
+        assert loader_module.get_repo_groups(cfg)[0]["main_branch"] == "develop"
 
 
 # ────────────────────────────────────────────────

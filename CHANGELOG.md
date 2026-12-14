@@ -27,6 +27,30 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 
 ## [Unreleased]
 
+### Changed
+- **Config change required:** an explicit `main_branch` on a `git_repo` entry in
+  `SOURCE_DIRS` that is empty, blank or not a string is rejected when the config is
+  loaded (`RuntimeError`). Previously a blank value was ignored. Omit the key to keep
+  the default `master`.
+
+### Fixed
+- A `main_branch` value with surrounding whitespace is stripped before it is used as
+  a label or for overlay comparisons. ` master ` becomes `master`, and a tab or
+  newline around `develop` becomes `develop`. A value that is blank after stripping
+  is still rejected.
+- `get_config` raises `RuntimeError` when the requested project config file cannot be
+  loaded (no import spec) or fails while executing. It does not fall back to the base
+  `config.py`. A missing project config file was already an error.
+- `--clear` aborts when deleting the vector collection fails for a real reason
+  (connection error, HTTP 500, assertion failure, a bare HTTP 404 that does not say
+  the collection is missing). The local manifest, branch manifests, journals and the
+  SQLite file are left in place. A missing collection is success: the local files are
+  still removed. When `delete_collection` returns a false value, the local files are
+  still removed and the log does not say the collection was deleted.
+- A branch overlay that includes a file which cannot be read or hashed does not store
+  a success signature. That file's existing points are not deleted. The next run
+  retries the overlay.
+
 ## [0.27.0] - 2026-12-09
 
 ### Added

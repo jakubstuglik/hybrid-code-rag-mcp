@@ -239,6 +239,11 @@ FAIL_OPEN_ALLOWED = {
     ): "the overlay histogram is statistics only and a failed read is logged with its traceback",
     (
         "src/index_rag.py",
+        "clear_collection_and_local_files",
+        0,
+    ): "only a missing collection is ignored; any other delete error is re-raised before local files are removed",
+    (
+        "src/index_rag.py",
         "<module>",
         0,
     ): "GPU auto-detection keeps the configured device instead of guessing; only the perf-stats collector is affected",
@@ -821,6 +826,14 @@ def _always_raises(stmts: list[ast.stmt]) -> bool:
       does not, and every handler must either always-raise or fall through to
       statements that always-raise. If the body always-raises, the else does
       not run and the handlers still count.
+
+    Known gaps:
+    - A ``match`` statement is scanned like an ordinary statement, so a match
+      whose cases return, followed by a raise, is not flagged.
+    - ``with contextlib.suppress(...): raise`` counts as raising, because a
+      ``with`` is judged only by its body.
+    - ``except*`` is ``ast.TryStar``, not a subclass of ``ast.Try``, so it is
+      not analyzed as a try.
     """
     for i, stmt in enumerate(stmts):
         after = stmts[i + 1:]
@@ -1190,3 +1203,22 @@ def test_fail_open_allowlist_has_no_stale_entries():
 @pytest.mark.parametrize("key", sorted(FAIL_OPEN_ALLOWED))
 def test_fail_open_allowlist_entries_have_a_reason(key):
     assert FAIL_OPEN_ALLOWED[key].strip()
+
+
+def test_fail_open_allowlist_never_covers_get_config():
+    """get_config is not allowlisted, and returning the base config is fail-open."""
+    covering = [
+        key
+        for key in FAIL_OPEN_ALLOWED
+        if key[1] == "get_config" or key[1].endswith(".get_config")
+    ]
+    assert not covering, f"FAIL_OPEN_ALLOWED must not cover get_config: {sorted(covering)}"
+
+    source = (
+        "def get_config():\n"
+        "    try:\n"
+        "        load()\n"
+        "    except Exception:\n"
+        "        return base_config\n"
+    )
+    assert _fail_open_scopes(source) == [("get_config", 0)]

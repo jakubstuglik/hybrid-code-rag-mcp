@@ -5,7 +5,8 @@
 
 The signature lets the next run skip an overlay whose refs did not move. If
 it were stored after a failed embed or delete (Qdrant restart, timeout), the
-overlay would stay incomplete until the branch moved again.
+overlay would stay incomplete until the branch moved again. Unreadable or
+unhashable files also block the success signature.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+import shared.git_ops as git_ops
 from src_test._index_rag_loader import FakeQdrantClient, load_index_rag, make_fake_config
 
 
@@ -140,6 +142,67 @@ def test_hash_failure_of_new_file_does_not_store_success_signature(env):
     client = FakeQdrantClient()
     stamps, _ = _setup(env, changes=[("A", "b.py")], client=client)
     env.mp.setattr(env.mod, "compute_file_hash", _raise_hash)
+    env.mod.run_branch_overlay_indexing()
+    assert client.delete_calls == []
+    assert stamps[-1]["signature"] is None
+
+
+def test_unreadable_temp_file_does_not_delete_manifest_file(env):
+    client = FakeQdrantClient()
+    stamps, _ = _setup(env, changes=[("M", "a.py")], old_keys=["a.py"], client=client)
+
+    def _read_empty_dir(_repo, _ref, _paths):
+        d = env.tmp / "empty-blobs"
+        d.mkdir(exist_ok=True)
+        return str(d)
+
+    env.mp.setattr(git_ops, "read_files_to_temp_dir", _read_empty_dir)
+    env.mod.run_branch_overlay_indexing()
+    assert client.delete_calls == []
+    assert stamps[-1]["signature"] is None
+
+
+def test_falsy_temp_dir_does_not_delete_manifest_file(env):
+    client = FakeQdrantClient()
+    stamps, _ = _setup(env, changes=[("M", "a.py")], old_keys=["a.py"], client=client)
+
+    env.mp.setattr(git_ops, "read_files_to_temp_dir", lambda _repo, _ref, _paths: None)
+    env.mod.run_branch_overlay_indexing()
+    assert client.delete_calls == []
+    assert stamps[-1]["signature"] is None
+
+
+def test_missing_temp_file_among_readable_does_not_delete_manifest_file(env):
+    client = FakeQdrantClient()
+    stamps, _ = _setup(
+        env,
+        changes=[("M", "a.py"), ("M", "b.py")],
+        old_keys=["a.py", "b.py"],
+        client=client,
+    )
+
+    def _read_only_a(_repo, _ref, _paths):
+        d = env.tmp / "partial-blobs"
+        d.mkdir(exist_ok=True)
+        (d / "a.py").write_text("# a\n", encoding="utf-8")
+        return str(d)
+
+    env.mp.setattr(git_ops, "read_files_to_temp_dir", _read_only_a)
+    env.mod.run_branch_overlay_indexing()
+    assert client.delete_calls == []
+    assert stamps[-1]["signature"] is None
+
+
+def test_unreadable_new_file_does_not_store_success_signature(env):
+    client = FakeQdrantClient()
+    stamps, _ = _setup(env, changes=[("A", "b.py")], client=client)
+
+    def _read_empty_dir(_repo, _ref, _paths):
+        d = env.tmp / "empty-blobs"
+        d.mkdir(exist_ok=True)
+        return str(d)
+
+    env.mp.setattr(git_ops, "read_files_to_temp_dir", _read_empty_dir)
     env.mod.run_branch_overlay_indexing()
     assert client.delete_calls == []
     assert stamps[-1]["signature"] is None

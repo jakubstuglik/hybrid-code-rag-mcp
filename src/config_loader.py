@@ -483,6 +483,8 @@ def resolve_source_entries(cfg: Any) -> List[dict]:
         if entry_type == "git_repo":
             repo_path = entry["path"]
             main_branch = entry.get("main_branch", "master")
+            if isinstance(main_branch, str):
+                main_branch = main_branch.strip()
             overlays = normalize_overlays(
                 entry, location=f"SOURCE_DIRS[{entry_index}]"
             )
@@ -611,7 +613,11 @@ def get_repo_groups(cfg: Any) -> List[dict]:
         if repo_key not in groups:
             groups[repo_key] = {
                 "repo_path": entry["_repo_path"],
-                "main_branch": entry["_main_branch"],
+                "main_branch": (
+                    entry["_main_branch"].strip()
+                    if isinstance(entry["_main_branch"], str)
+                    else entry["_main_branch"]
+                ),
                 "branches": list(entry["_branches"]),
                 "overlays": list(entry.get("_overlays") or []),
                 "git_prefixes": [],

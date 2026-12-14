@@ -2066,7 +2066,7 @@ def run_branch_overlay_indexing() -> None:
 
                 # ── Build file states (like get_current_file_states but for branch) ──
                 branch_states: dict[str, dict] = {}
-                hash_failed_keys: set[str] = set()
+                unreadable_keys: set[str] = set()
                 for file_key, info in files_to_index.items():
                     git_path = info["git_path"]
                     entry = info["entry"]
@@ -2074,10 +2074,18 @@ def run_branch_overlay_indexing() -> None:
                     if temp_dir:
                         full_path = Path(temp_dir) / git_path.replace("\\", "/")
                     else:
+                        # Files were requested but no temp dir came back: the
+                        # git read failed; fail closed for every file.
+                        overlay_failed = True
+                        unreadable_keys.add(file_key)
                         continue
 
                     if not full_path.exists():
+                        # read_files_to_temp_dir omits files it could not read;
+                        # that is a read failure, not a removal from the branch.
                         log_warn(f"{label} Temp file missing: {full_path}")
+                        overlay_failed = True
+                        unreadable_keys.add(file_key)
                         continue
 
                     try:
@@ -2085,7 +2093,7 @@ def run_branch_overlay_indexing() -> None:
                     except Exception:  # noqa: BLE001  # per-file loop: a file that cannot be hashed is skipped
                         log_warn(f"{label} Cannot hash: {full_path}")
                         overlay_failed = True
-                        hash_failed_keys.add(file_key)
+                        unreadable_keys.add(file_key)
                         continue
 
                     branch_states[file_key] = {
@@ -2109,10 +2117,11 @@ def run_branch_overlay_indexing() -> None:
                     ):
                         actions["delete"].append(old_key)
 
-                # A hash failure does not mean the file left the branch; keep
-                # such keys out of the delete list so their points survive.
+                # A file that could not be read or hashed has not left the
+                # branch; keep such keys out of the delete list so their
+                # points survive.
                 actions["delete"] = [
-                    k for k in actions["delete"] if k not in hash_failed_keys
+                    k for k in actions["delete"] if k not in unreadable_keys
                 ]
 
                 total_work = (
@@ -2153,6 +2162,7 @@ def run_branch_overlay_indexing() -> None:
                                 f"{label} Could not count Qdrant vectors for "
                                 f"{feature_branch}: {_exc}. Forcing full re-index."
                             )
+                            # Failed count re-embeds the overlay: costlier, not quieter. Point IDs are deterministic, so no duplicates.
                             qdrant_branch_count = None  # unknown; the block below re-indexes every manifest file
 
                         if qdrant_branch_count in (0, None):
@@ -2169,8 +2179,9 @@ def run_branch_overlay_indexing() -> None:
                             total_work = len(actions["add"])
                         # else: vectors exist — genuinely up to date
 
-                # overlay_failed also covers hash failures: never store the
-                # success signature when a file could not be hashed.
+                # overlay_failed also covers unreadable or unhashable files:
+                # never store the success signature when a file could not be
+                # read or hashed.
                 if total_work == 0 and not tombstone_keys and not overlay_failed:
                     log(f"{label} {feature_branch} overlay is up to date")
                     _stamp_overlay_manifest(
@@ -2281,7 +2292,7 @@ def run_branch_overlay_indexing() -> None:
                 _publish_index_state(f"overlay {feature_branch}")
                 if overlay_failed:
                     log_warn(
-                        f"{label} {feature_branch} overlay incomplete (Qdrant errors); "
+                        f"{label} {feature_branch} overlay incomplete (errors); "
                         f"the next run retries it"
                     )
                 else:
@@ -2314,7 +2325,7 @@ def _main_branch_labels() -> set[str] | None:
             main_branch = group.get("main_branch")
             if not isinstance(main_branch, str) or not main_branch.strip():
                 return None
-            labels.add(main_branch)
+            labels.add(main_branch.strip())
         return labels
     except Exception as exc:  # noqa: BLE001  # fail-closed: None makes every caller refuse deletion
         log_warn(f"Could not resolve main branch labels: {exc}")
@@ -4648,17 +4659,21 @@ def run_calculate_histogram():
 def clear_collection_and_local_files(client) -> None:
     """Delete the vector collection, then the local manifest, journals and SQLite file.
 
-    The collection delete runs first and its failure is re-raised: the manifest,
-    branch manifests, journals and the SQLite file stay put, so no point is
-    orphaned and the next run can retry.
+    A missing collection is not an error: the manifest, branch manifests, journals
+    and the SQLite file are still removed. Any other delete error is re-raised
+    and local files stay, so no point is orphaned and the next run can retry.
     """
     log("Clearing vector collection and manifest...")
     try:
-        client.delete_collection(collection_name=config.COLLECTION_NAME)
-        log(f"Deleted collection '{config.COLLECTION_NAME}'")
-    except Exception as e:  # abort before the manifest is deleted, so no point is orphaned
-        log_warn(f"Collection may not exist: {e}")
-        raise
+        result = client.delete_collection(collection_name=config.COLLECTION_NAME)
+        if result:
+            log(f"Deleted collection '{config.COLLECTION_NAME}'")
+        else:
+            log(f"Nothing was deleted from collection '{config.COLLECTION_NAME}'")
+    except Exception as exc:  # only "collection missing" is not an error
+        if not is_not_found_error(exc):
+            raise
+        log(f"Collection '{config.COLLECTION_NAME}' does not exist; nothing to delete")
 
     manifest_path = get_manifest_path()
     if manifest_path.exists():

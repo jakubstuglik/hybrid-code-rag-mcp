@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import io
 
+import grpc
 import pytest
+from qdrant_client.http.exceptions import UnexpectedResponse
 
 import shared.log as log_module
 from shared.index_meta import (
@@ -52,6 +54,30 @@ class TestIsNotFound:
     def test_other_errors(self):
         assert not is_not_found_error(ConnectionError("connection refused"))
         assert not is_not_found_error(Exception("timeout"))
+
+    def test_rest_404_about_a_missing_collection_is_not_found(self):
+        exc = UnexpectedResponse(
+            status_code=404,
+            reason_phrase="Not Found",
+            content=b"Collection `c` doesn't exist",
+            headers={},
+        )
+        assert is_not_found_error(exc)
+
+    def test_grpc_not_found_about_a_missing_collection_is_not_found(self):
+        exc = grpc.RpcError("Collection `c` does not exist")
+        assert is_not_found_error(exc)
+
+    def test_bare_404_without_collection_wording_is_not_not_found(self):
+        exc = UnexpectedResponse(
+            status_code=404, reason_phrase="Not Found", content=b"404 Not Found", headers={}
+        )
+        assert not is_not_found_error(exc)
+
+    def test_assertion_error_from_the_result_check_is_not_not_found(self):
+        # The REST client asserts `result is not None` ("Delete collection
+        # returned None"); that is a real error, not a missing collection.
+        assert not is_not_found_error(AssertionError("Delete collection returned None"))
 
 
 class TestLogUnreadable:
