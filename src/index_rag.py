@@ -2066,6 +2066,7 @@ def run_branch_overlay_indexing() -> None:
 
                 # ── Build file states (like get_current_file_states but for branch) ──
                 branch_states: dict[str, dict] = {}
+                hash_failed_keys: set[str] = set()
                 for file_key, info in files_to_index.items():
                     git_path = info["git_path"]
                     entry = info["entry"]
@@ -2083,6 +2084,8 @@ def run_branch_overlay_indexing() -> None:
                         hash_val = compute_file_hash(full_path)
                     except Exception:  # noqa: BLE001  # per-file loop: a file that cannot be hashed is skipped
                         log_warn(f"{label} Cannot hash: {full_path}")
+                        overlay_failed = True
+                        hash_failed_keys.add(file_key)
                         continue
 
                     branch_states[file_key] = {
@@ -2105,6 +2108,12 @@ def run_branch_overlay_indexing() -> None:
                         and old_key not in actions["delete"]
                     ):
                         actions["delete"].append(old_key)
+
+                # A hash failure does not mean the file left the branch; keep
+                # such keys out of the delete list so their points survive.
+                actions["delete"] = [
+                    k for k in actions["delete"] if k not in hash_failed_keys
+                ]
 
                 total_work = (
                     len(actions["add"])
@@ -2139,27 +2148,30 @@ def run_branch_overlay_indexing() -> None:
                                 exact=False,
                             )
                             qdrant_branch_count = chk_result.count
-                        except Exception as _exc:  # noqa: BLE001  # count failure assumes the branch is up to date
+                        except Exception as _exc:  # noqa: BLE001  # count failure forces the full re-index, never assumes up to date
                             log_warn(
                                 f"{label} Could not count Qdrant vectors for "
-                                f"{feature_branch}: {_exc}. Assuming up to date."
+                                f"{feature_branch}: {_exc}. Forcing full re-index."
                             )
-                            qdrant_branch_count = manifest_file_count  # skip re-index
+                            qdrant_branch_count = None  # unknown; the block below re-indexes every manifest file
 
-                        if qdrant_branch_count == 0:
-                            log_warn(
-                                f"{label} {feature_branch}: manifest claims "
-                                f"{manifest_file_count} files up to date but Qdrant "
-                                f"has 0 branch vectors — collection was likely cleared. "
-                                f"Forcing full re-index of branch overlay."
-                            )
+                        if qdrant_branch_count in (0, None):
+                            if qdrant_branch_count == 0:
+                                log_warn(
+                                    f"{label} {feature_branch}: manifest claims "
+                                    f"{manifest_file_count} files up to date but Qdrant "
+                                    f"has 0 branch vectors — collection was likely cleared. "
+                                    f"Forcing full re-index of branch overlay."
+                                )
                             # Treat all manifest files as adds so they get re-embedded
                             actions["add"] = list(branch_manifest["files"].keys())
                             branch_manifest["files"] = {}
                             total_work = len(actions["add"])
                         # else: vectors exist — genuinely up to date
 
-                if total_work == 0 and not tombstone_keys:
+                # overlay_failed also covers hash failures: never store the
+                # success signature when a file could not be hashed.
+                if total_work == 0 and not tombstone_keys and not overlay_failed:
                     log(f"{label} {feature_branch} overlay is up to date")
                     _stamp_overlay_manifest(
                         branch_manifest,
@@ -2288,14 +2300,22 @@ def _main_branch_labels() -> set[str] | None:
     """``branch`` labels of main-branch points (each git repo's main branch).
 
     Returns ``None`` when the main branches cannot be resolved — an explicit
-    fail-closed sentinel meaning "main branches unknown". Callers must treat
-    ``None`` as "refuse every delete and keep every manifest", never as an
-    empty label set.
+    fail-closed sentinel meaning "main branches unknown". A group whose
+    ``main_branch`` is missing, ``None``, empty or whitespace-only also makes
+    the main branches unknown (``None``), never a partial label set. Callers
+    must treat ``None`` as "refuse every delete and keep every manifest",
+    never as an empty label set.
     """
     try:
         from config_loader import get_repo_groups
 
-        return {g["main_branch"] for g in get_repo_groups(config) if g.get("main_branch")}
+        labels: set[str] = set()
+        for group in get_repo_groups(config):
+            main_branch = group.get("main_branch")
+            if not isinstance(main_branch, str) or not main_branch.strip():
+                return None
+            labels.add(main_branch)
+        return labels
     except Exception as exc:  # noqa: BLE001  # fail-closed: None makes every caller refuse deletion
         log_warn(f"Could not resolve main branch labels: {exc}")
         return None
@@ -4625,6 +4645,48 @@ def run_calculate_histogram():
     sys.exit(0)
 
 
+def clear_collection_and_local_files(client) -> None:
+    """Delete the vector collection, then the local manifest, journals and SQLite file.
+
+    The collection delete runs first and its failure is re-raised: the manifest,
+    branch manifests, journals and the SQLite file stay put, so no point is
+    orphaned and the next run can retry.
+    """
+    log("Clearing vector collection and manifest...")
+    try:
+        client.delete_collection(collection_name=config.COLLECTION_NAME)
+        log(f"Deleted collection '{config.COLLECTION_NAME}'")
+    except Exception as e:  # abort before the manifest is deleted, so no point is orphaned
+        log_warn(f"Collection may not exist: {e}")
+        raise
+
+    manifest_path = get_manifest_path()
+    if manifest_path.exists():
+        manifest_path.unlink()
+        log("Deleted manifest")
+
+    # Branch-overlay manifests too: otherwise the overlay is reported as
+    # "up to date" after --clear and its points are never re-indexed.
+    for branch_manifest in Path(config.get_index_path()).glob(
+        "index_manifest_branch_*.json"
+    ):
+        branch_manifest.unlink()
+        log(f"Deleted branch manifest {branch_manifest.name}")
+
+    for journal_file in Path(config.get_index_path()).glob(
+        "index_manifest*" + JOURNAL_SUFFIX
+    ):
+        journal_file.unlink()
+        log(f"Deleted pending journal {journal_file.name}")
+
+    sqlite_path = get_sqlite_path(config.get_index_path())
+    if sqlite_path.exists():
+        sqlite_path.unlink()
+        log(f"Deleted temp SQLite store: {sqlite_path}")
+
+    log("Done.")
+
+
 if args.dry_run:
     # dry-run does not take the write lock; still honor --log-to-file.
     _configure_log_to_file()
@@ -4685,39 +4747,8 @@ if args.clear:
             log("Aborted.")
             sys.exit(0)
 
-    log("Clearing vector collection and manifest...")
     client = get_qdrant_client(config)
-    try:
-        client.delete_collection(collection_name=config.COLLECTION_NAME)
-        log(f"Deleted collection '{config.COLLECTION_NAME}'")
-    except Exception as e:  # noqa: BLE001  # the collection may not exist
-        log_warn(f"Collection may not exist: {e}")
-
-    manifest_path = get_manifest_path()
-    if manifest_path.exists():
-        manifest_path.unlink()
-        log("Deleted manifest")
-
-    # Branch-overlay manifests too: otherwise the overlay is reported as
-    # "up to date" after --clear and its points are never re-indexed.
-    for branch_manifest in Path(config.get_index_path()).glob(
-        "index_manifest_branch_*.json"
-    ):
-        branch_manifest.unlink()
-        log(f"Deleted branch manifest {branch_manifest.name}")
-
-    for journal_file in Path(config.get_index_path()).glob(
-        "index_manifest*" + JOURNAL_SUFFIX
-    ):
-        journal_file.unlink()
-        log(f"Deleted pending journal {journal_file.name}")
-
-    sqlite_path = get_sqlite_path(config.get_index_path())
-    if sqlite_path.exists():
-        sqlite_path.unlink()
-        log(f"Deleted temp SQLite store: {sqlite_path}")
-
-    log("Done.")
+    clear_collection_and_local_files(client)
 
 manifest = load_manifest()
 

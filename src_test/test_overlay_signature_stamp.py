@@ -121,6 +121,63 @@ def test_overlay_delete_is_journaled_before_qdrant(env):
     assert journal.exists()
 
 
+def _raise_hash(_path):
+    raise RuntimeError("hash down")
+
+
+def test_hash_failure_does_not_delete_manifest_file(env):
+    client = FakeQdrantClient()
+    stamps, _ = _setup(
+        env, changes=[("M", "a.py")], old_keys=["a.py"], client=client
+    )
+    env.mp.setattr(env.mod, "compute_file_hash", _raise_hash)
+    env.mod.run_branch_overlay_indexing()
+    assert client.delete_calls == []
+    assert stamps[-1]["signature"] is None
+
+
+def test_hash_failure_of_new_file_does_not_store_success_signature(env):
+    client = FakeQdrantClient()
+    stamps, _ = _setup(env, changes=[("A", "b.py")], client=client)
+    env.mp.setattr(env.mod, "compute_file_hash", _raise_hash)
+    env.mod.run_branch_overlay_indexing()
+    assert client.delete_calls == []
+    assert stamps[-1]["signature"] is None
+
+
+def test_count_failure_forces_full_reindex(env):
+    warnings: list[str] = []
+    env.mp.setattr(env.mod, "log_warn", lambda msg: warnings.append(msg))
+
+    class _CountFailClient(FakeQdrantClient):
+        def count(self, **kwargs):
+            raise RuntimeError("count down")
+
+    stamps, refresh_calls = _setup(
+        env,
+        changes=[("M", "a.py")],
+        old_keys=["a.py"],
+        client=_CountFailClient(),
+    )
+    env.mp.setattr(env.mod, "compute_file_hash", lambda _path: "same")
+    load = env.mod._load_branch_manifest
+
+    def _manifest_with_matching_hash(branch):
+        manifest = load(branch)
+        for entry in manifest.get("files", {}).values():
+            entry["hash"] = "same"
+        return manifest
+
+    env.mp.setattr(env.mod, "_load_branch_manifest", _manifest_with_matching_hash)
+    env.mod.run_branch_overlay_indexing()
+    assert refresh_calls  # the unknown-count block forced a full re-index
+    assert any("Could not count" in msg for msg in warnings)
+    assert not any("Assuming up to date" in msg for msg in warnings)
+    # The count failed, it did not return 0, so the cleared-collection claim must not appear.
+    assert not any("0 branch vectors" in msg for msg in warnings)
+    assert not any("likely cleared" in msg for msg in warnings)
+
+
 def test_unchanged_check_is_false_while_journal_exists(env, monkeypatch):
     mod = env.mod
     monkeypatch.setattr(

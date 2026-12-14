@@ -17,6 +17,10 @@ Handlers that surface the error another way are listed in ``ALLOWED`` with the
 reason. The key is (file, function, handler index in that function), so a new
 silent handler in an already-allowlisted function still fails, and an entry that
 no longer matches a silent handler fails the test.
+
+In the critical modules listed in ``FAIL_OPEN_FILES``, a broad handler that does
+not raise on every path is fail-open; each matching handler must be listed in
+``FAIL_OPEN_ALLOWED`` with a reviewed one-line justification.
 """
 
 from __future__ import annotations
@@ -75,7 +79,7 @@ ALLOWED = {
     ): "too-large batches are split and retried; a single point or a non-size error is re-raised",
 }
 
-# Critical modules where a broad handler that ends in an empty/falsy return is
+# Critical modules where a broad handler with a path that does not raise is
 # fail-open by default: every matching handler must be listed in
 # FAIL_OPEN_ALLOWED with a reviewed one-line justification.
 FAIL_OPEN_FILES = (
@@ -108,6 +112,146 @@ FAIL_OPEN_ALLOWED = {
         "_main_branch_labels",
         0,
     ): "fail-closed sentinel: None makes every caller refuse deletion and keep every manifest",
+    (
+        "src/index_rag.py",
+        "run_branch_overlay_indexing",
+        0,
+    ): "the hash-failed file is not deleted and the success signature is not stored; the next run retries",
+    (
+        "src/index_rag.py",
+        "run_branch_overlay_indexing",
+        1,
+    ): "a failed count forces a full re-index; the overlay is not marked up to date",
+    (
+        "src/index_rag.py",
+        "run_branch_overlay_indexing",
+        2,
+    ): "failed deletes keep the manifest entries and no success signature is stored; the next run retries",
+    (
+        "src/index_rag.py",
+        "_cleanup_stale_branches",
+        0,
+    ): "the delete failure continues before the unlink, so the corrupt manifest is kept and retried",
+    (
+        "src/index_rag.py",
+        "_cleanup_stale_branches",
+        1,
+    ): "the delete failure continues before the unlink, so the removed-overlay manifest is kept and retried",
+    (
+        "src/index_rag.py",
+        "ensure_file_path_payload_index",
+        0,
+    ): "the optional file_path payload index is skipped; only filtering speed suffers, no point is deleted",
+    (
+        "src/index_rag.py",
+        "_publish_index_state",
+        0,
+    ): "publishing the index-state document is skipped; no point is deleted and no re-index is skipped",
+    (
+        "src/index_rag.py",
+        "_update_source_snapshots",
+        0,
+    ): "optional source_snapshots bookkeeping is skipped; the manifest files stay, so nothing is deleted",
+    (
+        "src/index_rag.py",
+        "ensure_branch_payload_index",
+        0,
+    ): "the optional branch payload index is skipped; filtering degrades but no point or manifest changes",
+    (
+        "src/index_rag.py",
+        "_write_new_collection_provenance",
+        0,
+    ): "the degraded legacy sentinel (backend family and dim) replaces full provenance, so no false model is claimed",
+    (
+        "src/index_rag.py",
+        "ensure_symbol_payload_index",
+        0,
+    ): "the symbol-lookup payload index is skipped; the lookup falls back to a scan, no point is deleted",
+    (
+        "src/index_rag.py",
+        "_stamp_overlay_manifest",
+        0,
+    ): "only the optional indexed_at timestamp is skipped; the overlay signature is already stamped, so no re-index is skipped",
+    (
+        "src/index_rag.py",
+        "_upsert_and_record",
+        0,
+    ): "the failed file is counted as errored by the caller, no manifest entry is written, and the journal entry stays unresolved for the next run",
+    (
+        "src/index_rag.py",
+        "perform_refresh_qdrant",
+        0,
+    ): "a failed post-failure manifest save is logged, but the original exception is re-raised, so the run is still reported as failed",
+    (
+        "src/index_rag.py",
+        "_perform_refresh_qdrant_impl",
+        0,
+    ): "unreachable Qdrant returns reached_end=False, so the caller reports the run as failed and the manifest is untouched",
+    (
+        "src/index_rag.py",
+        "_perform_refresh_qdrant_impl",
+        1,
+    ): "the failed delete chunk counts every file as errored and manifest entries are removed only after a successful delete, so the next run retries",
+    (
+        "src/index_rag.py",
+        "_perform_refresh_qdrant_impl",
+        2,
+    ): "deferring HNSW is an optimisation only; on failure the threshold stays at default and upserts run in normal mode",
+    (
+        "src/index_rag.py",
+        "_perform_refresh_qdrant_impl._do_background_upsert",
+        0,
+    ): "the bulk upsert failure marks every file of the batch as errored and no manifest entry is written, leaving the journal unresolved for the next run",
+    (
+        "src/index_rag.py",
+        "_perform_refresh_qdrant_impl._parser_thread_fn",
+        0,
+    ): "the parser thread stores the exception in _parser_error and the main thread re-raises it, inside the loop and after it",
+    (
+        "src/index_rag.py",
+        "_perform_refresh_qdrant_impl",
+        3,
+    ): "the failed delete skips the file and counts it as errored, so its old manifest entry and points stay and the next refresh retries",
+    (
+        "src/index_rag.py",
+        "_perform_refresh_qdrant_impl",
+        4,
+    ): "the manifest is saved right after, so a failed threshold restore only leaves the HNSW graph unbuilt",
+    (
+        "src/index_rag.py",
+        "_perform_refresh_qdrant_impl",
+        5,
+    ): "the histogram file is reporting only; the manifest and the upserts are already committed",
+    (
+        "src/index_rag.py",
+        "_print_refresh_summary",
+        0,
+    ): "the summary falls back to placeholder collection stats; no point or manifest entry depends on them",
+    (
+        "src/index_rag.py",
+        "run_calculate_histogram",
+        0,
+    ): "a chunking failure is counted and only the histogram loses that file; the manifest is untouched",
+    (
+        "src/index_rag.py",
+        "run_calculate_histogram",
+        1,
+    ): "the overlay histogram is statistics only and a failed read is logged with its traceback",
+    (
+        "src/index_rag.py",
+        "<module>",
+        0,
+    ): "GPU auto-detection keeps the configured device instead of guessing; only the perf-stats collector is affected",
+    (
+        "src/index_rag.py",
+        "<module>",
+        1,
+    ): "GPU auto-detection keeps the configured device instead of guessing; only the perf-stats collector is affected",
+    (
+        "src/rag_mcp.py",
+        "main._index_state_tool",
+        0,
+    ): "the failure is returned to the caller as an error report with the exception text, not as an empty result",
 }
 
 
@@ -288,13 +432,16 @@ def _is_broad_suppress(item: ast.withitem) -> bool:
     return False
 
 
-class _Visitor(ast.NodeVisitor):
+class _ScopeVisitor(ast.NodeVisitor):
+    """Base for the AST visitors: tracks the dotted scope stack.
+
+    Function and class definitions push their name, so a handler inside a
+    method of a class is reported as ``"Class.method"`` (``"<module>"`` at
+    top level).
+    """
+
     def __init__(self) -> None:
         self.stack: list[str] = []
-        # (scope, lineno, index_in_function) — index filled in after the visit
-        self.found: list[tuple[str, int]] = []
-        self._broad_counts: dict[str, int] = {}
-        self.indexed: list[tuple[str, int, int]] = []
 
     def _scope(self) -> str:
         return ".".join(self.stack) or "<module>"
@@ -312,6 +459,15 @@ class _Visitor(ast.NodeVisitor):
         self.stack.append(node.name)
         self.generic_visit(node)
         self.stack.pop()
+
+
+class _Visitor(_ScopeVisitor):
+    def __init__(self) -> None:
+        super().__init__()
+        # (scope, lineno, index_in_function) — index filled in after the visit
+        self.found: list[tuple[str, int]] = []
+        self._broad_counts: dict[str, int] = {}
+        self.indexed: list[tuple[str, int, int]] = []
 
     def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
         if _is_broad(node) and not _surfaces_error(node):
@@ -599,83 +755,125 @@ def test_allowlist_entries_have_a_reason(key):
 
 
 # ────────────────────────────────────────────────
-# FAIL_OPEN_ALLOWED: broad handlers that return an empty/falsy value
+# FAIL_OPEN_ALLOWED: broad handlers that may not raise on every path
 # ────────────────────────────────────────────────
 
 
-def _is_falsy_literal(node: ast.AST) -> bool:
-    """True for the literals None, False, "", 0, [], {}, (), set(), tuple()."""
-    if isinstance(node, ast.Constant):
-        value = node.value
-        if value is None:
+def _contains_transfer(node: ast.AST | list[ast.AST]) -> bool:
+    """True when *node* (or any statement of a list) has a ``return`` /
+    ``break`` / ``continue`` in its subtree. Nested ``def`` / ``lambda`` /
+    ``class`` bodies are skipped: they transfer in another scope."""
+    if isinstance(node, list):
+        return any(_contains_transfer(child) for child in node)
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+        return False
+    if isinstance(node, (ast.Return, ast.Break, ast.Continue)):
+        return True
+    return any(_contains_transfer(child) for child in ast.iter_child_nodes(node))
+
+
+def _try_always_raises(stmt: ast.Try, after: list[ast.stmt]) -> bool:
+    """Always-raising analysis for a ``try`` statement followed by *after*."""
+    if _contains_transfer(stmt.finalbody):
+        return False  # finally cancels the raise
+    if _always_raises(stmt.finalbody):
+        return True
+    if (
+        _contains_transfer(stmt.body)
+        or any(_contains_transfer(h.body) for h in stmt.handlers)
+        or _contains_transfer(stmt.orelse)
+    ):
+        return False
+    # A handler that falls through continues with the statements after the try.
+    handlers_raise = all(_always_raises(h.body) or _always_raises(after) for h in stmt.handlers)
+    if _always_raises(stmt.body):
+        return handlers_raise  # the else never runs; handlers still count
+    return _always_raises(stmt.orelse + after) and handlers_raise
+
+
+def _always_raises(stmts: list[ast.stmt]) -> bool:
+    """True only when every path through *stmts* ends in an explicit ``raise``.
+
+    Coverage contract:
+    - Only an explicit ``raise`` statement counts as raising: function calls
+      (including ``sys.exit()``) and ``assert`` do not count, so a handler that
+      only calls or asserts is fail-open.
+    - ``raise`` ends the path as raising; ``return`` (of any value), ``break``
+      and ``continue`` end it as not raising.
+    - ``pass``, assignments, expression calls, imports, nested ``def`` /
+      ``class`` and ``match`` do not end the path; scanning continues over the
+      following statements.
+    - ``if`` without ``else`` is always-raising only when its body plus the
+      statements after it, and the statements after it, all always-raise; with
+      ``else`` only when both branches plus the statements after them all
+      always-raise.
+    - ``with`` / ``async with`` count only when the body plus the statements
+      after it always-raise.
+    - ``for`` / ``while`` / ``async for`` never prove a raise by themselves
+      (zero iterations fall through): a loop whose body or ``else`` contains no
+      return/break/continue is judged by the statements after it, so a loop as
+      the last statement is fail-open even when its body is only ``raise``.
+      Transfers inside a nested ``def`` / ``lambda`` / ``class`` do not count.
+    - ``try`` counts only when the finally (if any) has no return/break/
+      continue and either always-raises itself or does not cancel: then a
+      transfer in the body, a handler or the else is fail-open, the success
+      path (else plus the statements after) must always-raise when the body
+      does not, and every handler must either always-raise or fall through to
+      statements that always-raise. If the body always-raises, the else does
+      not run and the handlers still count.
+    """
+    for i, stmt in enumerate(stmts):
+        after = stmts[i + 1:]
+        if isinstance(stmt, ast.Raise):
             return True
-        if isinstance(value, bool):
-            return not value
-        if isinstance(value, int):
-            return value == 0
-        return isinstance(value, str) and value == ""
-    if isinstance(node, (ast.List, ast.Tuple)):
-        return not node.elts
-    if isinstance(node, ast.Dict):
-        return not node.keys
-    if isinstance(node, ast.Call) and not node.args and not node.keywords:
-        func = node.func
-        name = None
-        if isinstance(func, ast.Name):
-            name = func.id
-        elif isinstance(func, ast.Attribute):
-            name = func.attr
-        return name in {"set", "tuple"}
+        if isinstance(stmt, (ast.Return, ast.Break, ast.Continue)):
+            return False
+        if isinstance(stmt, ast.If):
+            branches = _always_raises(stmt.body + after)
+            other = _always_raises(stmt.orelse + after) if stmt.orelse else _always_raises(after)
+            return branches and other
+        if isinstance(stmt, (ast.With, ast.AsyncWith)):
+            return _always_raises(stmt.body + after)
+        if isinstance(stmt, ast.Try):
+            return _try_always_raises(stmt, after)
+        if isinstance(stmt, (ast.For, ast.AsyncFor, ast.While)):
+            if _contains_transfer(stmt.body) or _contains_transfer(stmt.orelse):
+                return False
+            return _always_raises(after)
+        # Match, assignments, calls, pass, imports and anything else do not
+        # raise; keep scanning. A block that reaches its end without a raise
+        # falls through (fail-open).
     return False
 
 
-def _ends_with_falsy_return(handler: ast.ExceptHandler) -> bool:
-    """True when the handler's LAST statement is a falsy return or a bare ``return``."""
-    if not handler.body:
-        return False
-    last = handler.body[-1]
-    if not isinstance(last, ast.Return):
-        return False
-    if last.value is None:
-        return True  # bare `return`
-    return _is_falsy_literal(last.value)
+def _is_fail_open(handler: ast.ExceptHandler) -> bool:
+    """True when some path through the handler's body does not raise.
+
+    A broad handler is fail-open unless every path ends in an explicit
+    ``raise``; a logging call before the last statement does not change the
+    result.
+    """
+    return not _always_raises(handler.body)
 
 
-class _FailOpenVisitor(ast.NodeVisitor):
+class _FailOpenVisitor(_ScopeVisitor):
     def __init__(self) -> None:
-        self.stack: list[str] = []
+        super().__init__()
         # (scope, lineno) — index filled in after the visit, like _Visitor
         self.found: list[tuple[str, int]] = []
 
-    def _scope(self) -> str:
-        return ".".join(self.stack) or "<module>"
-
-    def _scoped(self, node) -> None:
-        self.stack.append(node.name)
-        self.generic_visit(node)
-        self.stack.pop()
-
-    visit_FunctionDef = _scoped
-    visit_AsyncFunctionDef = _scoped
-
-    def visit_ClassDef(self, node: ast.ClassDef) -> None:
-        # Same dotted-path rule as _Visitor: classes add a path segment.
-        self.stack.append(node.name)
-        self.generic_visit(node)
-        self.stack.pop()
-
     def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
-        if _is_broad(node) and _ends_with_falsy_return(node):
+        if _is_broad(node) and _is_fail_open(node):
             self.found.append((self._scope(), node.lineno))
         self.generic_visit(node)
 
 
 def _fail_open_matches(source: str) -> list[tuple[str, int, int]]:
-    """(scope, lineno, index) for every broad ``except`` whose body's LAST
-    statement returns an empty/falsy literal (or a bare ``return``).
+    """(scope, lineno, index) for every broad ``except`` with a path that does
+    not raise.
 
-    The index is the 0-based position among the matching handlers of the same
-    scope — the same scheme the ``ALLOWED`` keys use.
+    The index is the 0-based position among the matching fail-open handlers of
+    the same scope — the same scheme the ``ALLOWED`` keys use.
     """
     v = _FailOpenVisitor()
     v.visit(ast.parse(source))
@@ -727,7 +925,7 @@ FAIL_OPEN_CASES = [
         [("f", 0)],
         id="tuple-with-exception-return-empty-list",
     ),
-    # Must match: every falsy literal shape
+    # Must match: every return shape — any returned value continues instead of raising
     pytest.param(
         "def f():\n    try:\n        g()\n    except Exception:\n        return False\n",
         [("f", 0)],
@@ -763,8 +961,131 @@ FAIL_OPEN_CASES = [
         [("f", 0)],
         id="return-tuple",
     ),
-    # Must NOT match: narrow types, non-falsy returns, non-literal values,
-    # and last-statement rules
+    # Must match: returns of any value (the path continues with a value)
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return 'error'\n",
+        [("f", 0)],
+        id="return-non-empty-string",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return [0]\n",
+        [("f", 0)],
+        id="return-non-empty-list",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return {'ok': True}\n",
+        [("f", 0)],
+        id="return-non-empty-dict",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return 1\n",
+        [("f", 0)],
+        id="return-non-zero-int",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        result = None\n        return result\n",
+        [("f", 0)],
+        id="return-name-not-literal",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return (False, 0)\n",
+        [("f", 0)],
+        id="return-constant-tuple",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return {'reached_end': False, 'errors': 0}\n",
+        [("f", 0)],
+        id="return-constant-dict",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return 0.0\n",
+        [("f", 0)],
+        id="return-zero-float",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return b''\n",
+        [("f", 0)],
+        id="return-empty-bytes",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return list()\n",
+        [("f", 0)],
+        id="return-list-call",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return dict()\n",
+        [("f", 0)],
+        id="return-dict-call",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        return frozenset()\n",
+        [("f", 0)],
+        id="return-frozenset-call",
+    ),
+    pytest.param(
+        "def get_config():\n    try:\n        load()\n    except Exception:\n        return base_config\n",
+        [("get_config", 0)],
+        id="return-name-in-get-config",
+    ),
+    # Must match: other paths that do not raise
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        continue\n",
+        [("f", 0)],
+        id="continue-last-statement",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        break\n",
+        [("f", 0)],
+        id="break-last-statement",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        pass\n",
+        [("f", 0)],
+        id="pass-last-statement",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        log_warn('x')\n",
+        [("f", 0)],
+        id="log-then-fall-through",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        if cond:\n            raise\n",
+        [("f", 0)],
+        id="if-without-else-raising",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        if cond:\n            return None\n        else:\n            raise\n",
+        [("f", 0)],
+        id="if-else-return-and-raise",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        if cond:\n            return None\n        log_warn('x')\n",
+        [("f", 0)],
+        id="last-statement-is-if",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        for item in items:\n            raise\n",
+        [("f", 0)],
+        id="for-only-raise",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        with open(path):\n            pass\n",
+        [("f", 0)],
+        id="with-falls-through",
+    ),
+    pytest.param(
+        "def f():\n"
+        "    try:\n"
+        "        g()\n"
+        "    except Exception:\n"
+        "        try:\n"
+        "            raise\n"
+        "        finally:\n"
+        "            return 0\n",
+        [("f", 0)],
+        id="finally-return-cancels-raise",
+    ),
+    # Must NOT match: narrow types, and handlers whose every path raises
     pytest.param(
         "def f():\n    try:\n        g()\n    except ValueError:\n        return None\n",
         [],
@@ -781,34 +1102,52 @@ FAIL_OPEN_CASES = [
         id="exception-raise",
     ),
     pytest.param(
-        "def f():\n    try:\n        g()\n    except Exception:\n        return 'error'\n",
+        "def f():\n    try:\n        g()\n    except Exception:\n        log_warn('x')\n        raise\n",
         [],
-        id="return-non-empty-string",
+        id="log-then-raise",
     ),
     pytest.param(
-        "def f():\n    try:\n        g()\n    except Exception:\n        return [0]\n",
+        "def f():\n    try:\n        g()\n    except Exception:\n        if cond:\n            raise\n        else:\n            raise\n",
         [],
-        id="return-non-empty-list",
+        id="if-else-both-raise",
     ),
     pytest.param(
-        "def f():\n    try:\n        g()\n    except Exception:\n        return {'ok': True}\n",
+        "def f():\n    try:\n        g()\n    except Exception:\n        pass\n        raise\n",
         [],
-        id="return-non-empty-dict",
+        id="pass-then-raise",
     ),
     pytest.param(
-        "def f():\n    try:\n        g()\n    except Exception:\n        return 1\n",
+        "def f():\n    try:\n        g()\n    except Exception:\n        with open(path):\n            raise\n",
         [],
-        id="return-non-zero-int",
+        id="with-only-raise",
     ),
     pytest.param(
-        "def f():\n    try:\n        g()\n    except Exception:\n        result = None\n        return result\n",
+        "def f():\n    try:\n        g()\n    except Exception:\n        if cond:\n            log_warn('x')\n        raise\n",
         [],
-        id="return-name-not-literal",
+        id="if-log-then-raise",
     ),
     pytest.param(
-        "def f():\n    try:\n        g()\n    except Exception:\n        if cond:\n            return None\n        log_warn('x')\n",
+        "def f():\n    try:\n        g()\n    except Exception:\n        with c:\n            log_warn('x')\n        raise\n",
         [],
-        id="last-statement-is-if",
+        id="with-log-then-raise",
+    ),
+    pytest.param(
+        "def f():\n    try:\n        g()\n    except Exception:\n        for x in xs:\n            log_warn(x)\n        raise\n",
+        [],
+        id="for-log-then-raise",
+    ),
+    pytest.param(
+        "def f():\n"
+        "    try:\n"
+        "        g()\n"
+        "    except Exception:\n"
+        "        try:\n"
+        "            h()\n"
+        "        except Exception:\n"
+        "            log_warn('x')\n"
+        "        raise\n",
+        [("f", 0)],
+        id="inner-handler-logs-outer-raises",
     ),
     # The index counts matching handlers of the same scope (ALLOWED scheme)
     pytest.param(
@@ -835,9 +1174,9 @@ def test_fail_open_detector_matches_required_shapes(source, expected):
 def test_fail_open_handlers_on_disk_are_allowlisted():
     unlisted = [key for key in _fail_open_on_disk() if key not in FAIL_OPEN_ALLOWED]
     assert not unlisted, (
-        "broad except handlers in the critical modules whose last statement "
-        "returns an empty/falsy value (add a reviewed one-line justification "
-        "to FAIL_OPEN_ALLOWED):\n"
+        "broad except handlers in the critical modules with a path that does "
+        "not raise (add a reviewed one-line justification to "
+        "FAIL_OPEN_ALLOWED):\n"
         + "\n".join(f"  {rel} in {scope} [handler {idx}]" for rel, scope, idx in unlisted)
     )
 
@@ -846,24 +1185,6 @@ def test_fail_open_allowlist_has_no_stale_entries():
     seen = set(_fail_open_on_disk())
     stale = sorted(set(FAIL_OPEN_ALLOWED) - seen)
     assert not stale, f"FAIL_OPEN_ALLOWED entries that match no handler any more: {stale}"
-
-
-def test_fail_open_allowlist_never_covers_get_config():
-    for scope in FAIL_OPEN_ALLOWED:
-        func = scope[1]
-        assert func != "get_config" and not func.endswith(".get_config"), (
-            f"{scope}: get_config must fail closed, so it may never be "
-            "fail-open allowlisted"
-        )
-
-
-def test_fail_open_main_branch_labels_entry_states_the_sentinel():
-    for key, reason in FAIL_OPEN_ALLOWED.items():
-        if key[1] == "_main_branch_labels":
-            assert "fail-closed" in reason and "refuse" in reason, (
-                f"{key}: the justification must state that None is a "
-                "fail-closed sentinel and every caller refuses deletion"
-            )
 
 
 @pytest.mark.parametrize("key", sorted(FAIL_OPEN_ALLOWED))

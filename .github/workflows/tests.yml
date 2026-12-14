@@ -83,16 +83,10 @@ jobs:
           fi
           uv pip install -r requirements/requirements.txt \
             -r requirements/requirements_dev.txt
-          # pyproject.toml depends on onnxruntime (CPU range) while
-          # requirements.txt pins onnxruntime-gpu, which this job rewrites to
-          # the CPU wheel before install. --no-deps installs the package
-          # itself without pulling a second onnxruntime and without pulling
-          # onnxruntime-gpu. typer, rich, and questionary are not in
-          # requirements.txt, so they are installed explicitly (specifiers
-          # match pyproject.toml [project].dependencies). CI must not install
-          # onnxruntime-gpu or a second onnxruntime.
-          uv pip install --no-deps -e .
-          uv pip install "typer>=0.15" "rich>=13.8" "questionary>=2.0"
+          # Single source of truth: the constraint file the sed above rewrote.
+          # It pulls the CLI packages from pyproject.toml and must not add a
+          # second onnxruntime.
+          uv pip install -c requirements/requirements.txt -e .
 
       - name: Lint (ruff)
         run: |

@@ -936,3 +936,33 @@ class TestPurgeRefusesUnknownMainBranches:
         assert "'feature/x'" in env.warnings[1]
         assert "Delete refused" in env.warnings[1]
         assert "The manifest is kept" in env.warnings[1]
+
+    @pytest.mark.parametrize("blank", ["", "  "])
+    def test_blank_main_branch_keeps_the_manifest_and_skips_qdrant(
+        self, env, monkeypatch, blank
+    ):
+        """A blank main_branch makes labels unknown: the purge refuses to delete."""
+        import config_loader
+
+        monkeypatch.setattr(
+            config_loader,
+            "get_repo_groups",
+            lambda cfg: [{"repo_path": "repo", "main_branch": blank}],
+        )
+        monkeypatch.setattr(env.mod, "_main_branch_labels", env.real_main_branch_labels)
+        # Would be purged when the labels were a known set without this branch.
+        path = env.mod._get_branch_manifest_path("feature/x")
+        path.write_text(json.dumps({"branch": "feature/x", "files": None}), encoding="utf-8")
+        before = path.read_bytes()
+
+        result = env.mod._purge_corrupt_overlay_manifest("feature/x", "[branch]", "corrupt")
+
+        assert result is None  # the skip-the-overlay signal
+        assert path.exists() and path.read_bytes() == before  # kept, untouched
+        assert env.client.delete_calls == []
+        # The label resolver stays silent; the purge logs the refusal once.
+        assert len(env.warnings) == 1
+        assert str(path) in env.warnings[0]
+        assert "'feature/x'" in env.warnings[0]
+        assert "Delete refused" in env.warnings[0]
+        assert "The manifest is kept" in env.warnings[0]

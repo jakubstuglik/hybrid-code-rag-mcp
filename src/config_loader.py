@@ -23,8 +23,8 @@ def get_config(config_path: str = None, config_name: str = None) -> types.Module
     override_path = None
     if config_path:
         p = Path(config_path)
-        if p.suffix == ".py":
-            # Explicit .py file path — use directly
+        if p.suffix == ".py" or p.is_file():
+            # Explicit file path — use directly, whatever the suffix
             override_path = p
         elif p.is_dir():
             # Directory — look for config.py inside it
@@ -91,8 +91,16 @@ def get_config(config_path: str = None, config_name: str = None) -> types.Module
     if override_path and override_path.exists():
         spec = spec_from_file_location("config_override", override_path)
         if spec is None or spec.loader is None:
+            # A file that cannot be loaded must not fall back to the base
+            # config either: the user asked for this config, so failing loudly
+            # is the only safe option (same rule as the exec-failure path below).
             log_warn(f"[config_loader] Could not load config from {override_path}")
-            return base_config
+            raise RuntimeError(
+                f"[config_loader] Project config could not be loaded: {override_path}\n"
+                f"  No import spec or loader is available for this file.\n"
+                f"  The base config.py does not replace a project config that cannot be loaded.\n"
+                f"  Fix the file or choose a different config."
+            )
 
         override_mod = module_from_spec(spec)
         try:
@@ -227,6 +235,15 @@ def _validate_source_dirs_entries(cfg: types.ModuleType, source_path) -> None:
                 raise RuntimeError(
                     f"SOURCE_DIRS[{idx}]: git_repo entry missing 'sources' list{source}."
                 )
+            if "main_branch" in entry:
+                main_branch = entry["main_branch"]
+                if not isinstance(main_branch, str) or not main_branch.strip():
+                    source = f" (in {source_path})" if source_path else ""
+                    raise RuntimeError(
+                        f"SOURCE_DIRS[{idx}]: git_repo 'main_branch' must be a "
+                        f"non-empty branch name{source}. "
+                        f"Omit 'main_branch' to use the default ('master')."
+                    )
 
             # Validate each source within the git_repo
             for src_idx, src in enumerate(entry["sources"]):

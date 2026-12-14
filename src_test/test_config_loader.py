@@ -563,8 +563,8 @@ class TestGetConfigErrorHandling:
     """Tests for error handling — spec None, loader None, exec_module failure."""
 
     @patch.object(loader_module, "log_warn")
-    def test_spec_is_none_returns_base_and_warns(self, mock_warn, tmp_path):
-        """When spec_from_file_location returns None, return base config and warn."""
+    def test_spec_is_none_raises_runtime_error(self, mock_warn, tmp_path):
+        """When spec_from_file_location returns None, fail closed with RuntimeError."""
         override_file = tmp_path / "override.py"
         _write_override_config(override_file, "X = 1\n")
 
@@ -573,15 +573,17 @@ class TestGetConfigErrorHandling:
             _patch_base_import(fake_base),
             patch("config_loader.spec_from_file_location", return_value=None),
         ):
-            result = get_config(config_path=str(override_file))
+            with pytest.raises(RuntimeError, match="could not be loaded") as excinfo:
+                get_config(config_path=str(override_file))
 
-        assert result is fake_base
+        assert str(override_file) in str(excinfo.value)
+        # The warning is still logged before the raise.
         mock_warn.assert_called_once()
         assert "Could not load config" in mock_warn.call_args[0][0]
 
     @patch.object(loader_module, "log_warn")
-    def test_spec_loader_is_none_returns_base_and_warns(self, mock_warn, tmp_path):
-        """When spec.loader is None, return base config and warn."""
+    def test_spec_loader_is_none_raises_runtime_error(self, mock_warn, tmp_path):
+        """When spec.loader is None, fail closed with RuntimeError."""
         override_file = tmp_path / "override.py"
         _write_override_config(override_file, "X = 1\n")
 
@@ -593,9 +595,11 @@ class TestGetConfigErrorHandling:
             _patch_base_import(fake_base),
             patch("config_loader.spec_from_file_location", return_value=fake_spec),
         ):
-            result = get_config(config_path=str(override_file))
+            with pytest.raises(RuntimeError, match="could not be loaded") as excinfo:
+                get_config(config_path=str(override_file))
 
-        assert result is fake_base
+        assert str(override_file) in str(excinfo.value)
+        # The warning is still logged before the raise.
         mock_warn.assert_called_once()
         assert "Could not load config" in mock_warn.call_args[0][0]
 
@@ -667,6 +671,30 @@ class TestGetConfigEdgeCases:
         with _patch_base_import(fake_base):
             with pytest.raises(RuntimeError, match="Project config not found"):
                 get_config(config_path=str(tmp_path / "does_not_exist.py"))
+
+    @patch.object(loader_module, "log_warn")
+    def test_yaml_config_path_raises_without_fallback(self, mock_warn, tmp_path):
+        """A real non-.py file is loaded as a file and fails closed.
+
+        ``spec_from_file_location`` returns ``None`` for unknown extensions, so
+        an existing ``.yaml`` path reaches the spec-None branch and raises
+        instead of silently falling back to the base config.
+        """
+        override_file = tmp_path / "override.yaml"
+        override_file.write_text("X = 1\n", encoding="utf-8")
+
+        fake_base = _make_fake_base_config()
+        returned = None
+        with _patch_base_import(fake_base):
+            with pytest.raises(RuntimeError, match="could not be loaded") as excinfo:
+                returned = get_config(config_path=str(override_file))
+
+        # The call raised, so no config object is returned.
+        assert returned is None
+        assert "No import spec or loader" in str(excinfo.value)
+        assert str(override_file) in str(excinfo.value)
+        mock_warn.assert_called_once()
+        assert "Could not load config" in mock_warn.call_args[0][0]
 
     def test_empty_override_file_returns_merged(self, tmp_path):
         """An empty override file merges nothing — result has auto-set BASE_PATH."""
@@ -1266,6 +1294,40 @@ class TestSqlDialectOnSourceEntries:
         )
         with pytest.raises(RuntimeError, match="sql_dialect"):
             loader_module._validate_source_dirs_entries(cfg, "cfg.py")
+
+
+class TestMainBranchValidation:
+    """An explicit blank main_branch is rejected; an omitted one keeps the default."""
+
+    def _git_repo_cfg(self, **extra_fields):
+        entry = {
+            "type": "git_repo",
+            "path": "/repo",
+            "sources": [{"path": "src", "extensions": [".py"]}],
+        }
+        entry.update(extra_fields)
+        return types.SimpleNamespace(SOURCE_DIRS=[entry])
+
+    @pytest.mark.parametrize("blank", ["", "   ", None, 5])
+    def test_explicit_blank_main_branch_is_rejected(self, blank):
+        cfg = self._git_repo_cfg(main_branch=blank)
+        with pytest.raises(RuntimeError, match="main_branch") as excinfo:
+            loader_module._validate_source_dirs_entries(cfg, "cfg.py")
+        assert "SOURCE_DIRS[0]" in str(excinfo.value)
+        assert "non-empty branch name" in str(excinfo.value)
+
+    def test_omitted_main_branch_keeps_the_default(self):
+        """No main_branch key: validation passes and the default is 'master'."""
+        cfg = self._git_repo_cfg()
+        loader_module._validate_source_dirs_entries(cfg, "cfg.py")
+        resolved = loader_module.resolve_source_entries(cfg)
+        assert resolved[0]["_main_branch"] == "master"
+
+    def test_valid_main_branch_passes(self):
+        cfg = self._git_repo_cfg(main_branch="develop")
+        loader_module._validate_source_dirs_entries(cfg, "cfg.py")
+        resolved = loader_module.resolve_source_entries(cfg)
+        assert resolved[0]["_main_branch"] == "develop"
 
 
 # ────────────────────────────────────────────────

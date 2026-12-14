@@ -13,29 +13,16 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Test suite
+  check-release:
+    name: Check release tag
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-    uses: ./.github/workflows/tests.yml
-
-  publish:
-    name: Build and publish
-    needs: test
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    environment: pypi
-    permissions:
-      id-token: write
-      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v10.4.2
-
-      - name: Verify tag matches __version__ in src/shared/version.py
+      - name: Verify tag matches __version__ and CHANGELOG heading
         run: |
           python3 - <<'PY'
           import os
@@ -54,8 +41,38 @@ jobs:
                   f"Release tag {ref!r} does not match __version__ {version!r} in "
                   f"src/shared/version.py; the tag must be {expected}"
               )
-          print(f"Tag {ref} matches __version__ {version}")
+          changelog = open("CHANGELOG.md", encoding="utf-8").read()
+          heading = re.compile(r"^## \[" + re.escape(version) + r"\]", re.MULTILINE)
+          if not heading.search(changelog):
+              sys.exit(
+                  f"CHANGELOG.md has no '## [{version}]' heading; add one for the "
+                  f"release before tagging"
+              )
+          print(f"Tag {ref} matches __version__ {version} and CHANGELOG.md")
           PY
+
+  test:
+    name: Test suite
+    needs: check-release
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+
+  publish:
+    name: Build and publish
+    needs: [check-release, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: pypi
+    permissions:
+      id-token: write
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
 
       - name: Build sdist and wheel
         run: uv build

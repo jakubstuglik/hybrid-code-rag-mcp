@@ -4,11 +4,15 @@
 A runtime dependency is a ``[project].dependencies`` entry in pyproject.toml.
 ``pytest.importorskip`` on such a package turns a missing install into a silent
 skip and hides a broken CI install. This test AST-scans ``src_test/`` and
-``tests/`` for ``importorskip`` calls whose first argument is a string literal
-naming a runtime dependency (the top-level package before the first dot) and
-fails with the file and line of every hit. The detector is a pure function over
-source text plus the set of runtime import names, so the self-test needs no
-filesystem access.
+``tests/`` for ``importorskip`` calls whose module-name argument is a string
+literal naming a runtime dependency (the top-level package before the first
+dot) and fails with the file and line of every hit. The detector is a pure
+function over source text plus the set of runtime import names, so the
+self-test needs no filesystem access.
+
+Deliberately not caught (known gaps): ``importorskip(variable)`` with a
+non-literal module name, ``pytest.skip(allow_module_level=True)`` after a
+``try/except ImportError``, and ``skipif(find_spec(...) is None)``.
 """
 
 from __future__ import annotations
@@ -29,6 +33,11 @@ _IMPORT_EXCEPTIONS = {
     "pyyaml": "yaml",
     "qdrant-client": "qdrant_client",
 }
+
+# Distribution-name prefixes whose import name is the prefix itself: every
+# llama-index-* distribution (llama-index-core, llama-index-vector-stores-qdrant,
+# ...) provides the single ``llama_index`` import package.
+_IMPORT_PREFIXES = {"llama_index_": "llama_index"}
 
 
 def _norm(name: str) -> str:
@@ -51,12 +60,17 @@ def _dist_name(requirement: str) -> str:
 def _import_name(dist: str) -> str:
     """Top-level import name a distribution provides.
 
-    The exception table wins; otherwise the generic rule applies: '-' becomes
-    '_'. Both sides are normalized before comparison.
+    The exception table wins; then prefix exceptions (``llama-index-*`` ->
+    ``llama_index``); otherwise the generic rule applies: '-' becomes '_'.
+    Both sides are normalized before comparison.
     """
+    key = _norm(dist)
     for name, imp in _IMPORT_EXCEPTIONS.items():
-        if _norm(name) == _norm(dist):
+        if _norm(name) == key:
             return _norm(imp)
+    for prefix, imp in _IMPORT_PREFIXES.items():
+        if key.startswith(prefix):
+            return imp
     return _norm(dist)
 
 
@@ -79,9 +93,10 @@ def _importorskip_hits(source: str, runtime_imports: set[str]) -> list[int]:
     imported from pytest (including aliases such as
     ``from pytest import importorskip as skip_if``). The name ``pytest`` counts
     as the pytest module even without a matching import statement, so the
-    canonical call form is flagged on its own. Only a call whose first argument
-    is a string literal is flagged; the import name is the top-level package
-    before the first dot (``qdrant_client.models`` -> ``qdrant_client``).
+    canonical call form is flagged on its own. Only a call whose module-name
+    argument is a string literal is flagged — positional or as the ``modname``
+    keyword; the import name is the top-level package before the first dot
+    (``qdrant_client.models`` -> ``qdrant_client``).
     """
     targets = {_norm(name) for name in runtime_imports}
     tree = ast.parse(source)
@@ -113,12 +128,16 @@ def _importorskip_hits(source: str, runtime_imports: set[str]) -> list[int]:
                 continue
         else:
             continue
-        if not node.args:
+        target = None
+        if node.args:
+            target = node.args[0]
+        else:
+            target = next(
+                (kw.value for kw in node.keywords if kw.arg == "modname"), None
+            )
+        if not (isinstance(target, ast.Constant) and isinstance(target.value, str)):
             continue
-        first = node.args[0]
-        if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
-            continue
-        if _norm(first.value.split(".")[0]) in targets:
+        if _norm(target.value.split(".")[0]) in targets:
             hits.append(node.lineno)
     return hits
 
@@ -152,7 +171,8 @@ def test_no_importorskip_for_runtime_dependencies():
     ("qdrant-client==1.17.0", "qdrant_client"),
     ("typer>=0.15", "typer"),
     ("onnxruntime>=1.24.4,<1.25", "onnxruntime"),
-    ("llama-index-vector-stores-qdrant==0.9.1", "llama_index_vector_stores_qdrant"),
+    ("llama-index-core==0.14.15", "llama_index"),
+    ("llama-index-vector-stores-qdrant==0.9.1", "llama_index"),
     ("foo[extra]>=1.0; python_version < '3.12'", "foo"),
 ])
 def test_distribution_names_map_to_import_names(requirement, expected):
@@ -160,20 +180,25 @@ def test_distribution_names_map_to_import_names(requirement, expected):
 
 
 # Runtime import names used by the detector self-test.
-_SELF_TEST_IMPORTS = {"typer", "qdrant_client", "yaml"}
+_SELF_TEST_IMPORTS = {"typer", "qdrant_client", "yaml", "llama_index"}
 
 _FLAGGED = [
     'pytest.importorskip("typer")',
     'pytest.importorskip("qdrant_client.models")',
+    'pytest.importorskip("llama_index.core")',
     'from pytest import importorskip\nimportorskip("typer")',
     'from pytest import importorskip as skip_if\nskip_if("typer")',
     'import pytest as pt\npt.importorskip("yaml")',
+    'pytest.importorskip(modname="typer")',
+    'from pytest import importorskip\nimportorskip(modname="yaml")',
 ]
 
 _NOT_FLAGGED = [
     'pytest.importorskip("numpy")',
     'import qdrant_client',
     'pytest.importorskip(name)',
+    'pytest.importorskip(modname=name)',
+    'pytest.importorskip()',
     'def importorskip(name):\n    ...\nimportorskip("typer")',
 ]
 
