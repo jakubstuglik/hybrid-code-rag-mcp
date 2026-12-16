@@ -27,6 +27,38 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 
 ## [Unreleased]
 
+### Fixed
+- A gRPC `NOT_FOUND` is treated as a missing collection only when its error text names a
+  collection: the word `collection` plus wording such as `not found`. A missing point
+  (`Point 42 not found`) is not a missing collection, and an empty detail is no proof
+  either. The same rule applies when the `grpc` package is not installed. A missing
+  collection in qdrant-client local mode (in-memory or on-disk) raises
+  `ValueError("Collection <name> not found")`; that exact message now counts as a missing
+  collection, so the failed read is logged at debug instead of warning. Any other
+  `ValueError` still warns.
+- `--clear` no longer deletes the local manifest, journals and SQLite file just because
+  `delete_collection` raised an error that looks like "collection not found": a gateway
+  404 can say that while the collection still exists. It asks `collection_exists`, and
+  only a result of exactly `False` removes the local files. `True`, any other value and a
+  failed exists check abort and keep the local files. A normal delete that returns
+  `false`, and a `None` result, behave as before.
+- When a git diff or a temp-directory read fails for one branch or tag overlay, the
+  indexer logs an error, leaves that overlay's points and success signature untouched,
+  carries on with the other overlays and exits with code 1. Any other exception still
+  propagates. A missing branch or tag name is still a skip, not a failure.
+- The main-branch label stored in an index-state document is stripped. A blank label is
+  skipped and the next repository's label is used, and search matches the main branch of
+  every configured git repository, not only the first one. A single repository behaves as
+  before.
+- `get_config(config_path="demo")` resolves a bare name through `{name}/config.py`, then
+  `project-configs/{name}/config.py`, then `{name}.py`, even when the working directory
+  holds a file named `demo`. A path that has a directory part, or a `.py` suffix, is still
+  that file.
+- Killing a process tree can be given the process start time. If the PID has been reused
+  by another process, or the start time cannot be confirmed, the kill is skipped and the
+  log says the process is already gone. The refresh guard and the git pull guard pass the
+  start time they already recorded.
+
 ## [0.28.0] - 2026-12-14
 
 ### Changed
