@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
-from typing import Any, Callable, Optional
+from typing import Any, Callable, List, Optional
 
 from shared.log import log_debug
 
@@ -120,6 +120,32 @@ async def _resolve_main_branch(
     return main_branch_from_state(_state_doc(loaded)) or main_branch
 
 
+async def _resolve_main_branch_labels(
+    index: Any,
+    cfg: Any,
+    state_provider: Optional[Callable[[], Any]],
+) -> List[str]:
+    """The list of main-branch labels the search filter must match.
+
+    With at least one ``git_repo`` source: every configured label
+    (``get_main_branch_names``, stripped and de-duplicated). Serving-only
+    (no git source): one element — the label the indexer published
+    (``main_branch_from_state``), or ``get_main_branch_name`` when the
+    state has none. Serving-only is not expanded to every repo_commit.
+    """
+    from shared.branch_dedup import get_main_branch_name, get_main_branch_names
+    from shared.index_meta import main_branch_from_state
+
+    if _has_git_sources(cfg):
+        return get_main_branch_names(cfg)
+    if state_provider is not None:
+        loaded = await asyncio.to_thread(state_provider)
+    else:
+        loaded = await asyncio.to_thread(_state_doc_from_index, index, cfg)
+    label = main_branch_from_state(_state_doc(loaded))
+    return [label or get_main_branch_name(cfg)]
+
+
 async def _load_tombstones(
     index: Any,
     cfg: Any,
@@ -220,15 +246,16 @@ async def asearch(
         filter_symbol_candidates,
     )
 
-    main_branch = await _resolve_main_branch(index, cfg, state_provider)
+    main_branches = await _resolve_main_branch_labels(index, cfg, state_provider)
     feature_branch = branch.strip() if branch else ""
     qdrant_filter = build_branch_filter(
-        main_branch=main_branch,
+        main_branch=main_branches,
         feature_branch=feature_branch or None,
     )
     _emit(
         log,
-        f"[MCP] branch filter: main={main_branch}, feature={feature_branch or 'none'}",
+        f"[MCP] branch filter: main={', '.join(main_branches)}, "
+        f"feature={feature_branch or 'none'}",
     )
 
     # Over-fetch for overview queries so the reranker has more candidates.

@@ -23,10 +23,16 @@ def get_config(config_path: str = None, config_name: str = None) -> types.Module
     override_path = None
     if config_path:
         p = Path(config_path)
-        if p.suffix == ".py" or p.is_file():
+        # A bare name (one path part and no suffix) must use the name lookup
+        # below, even when a file or directory with that name exists in the
+        # cwd — otherwise a same-named plain file shadows demo/config.py.
+        # A one-part path that already has a suffix, including ".txt", stays
+        # a direct file path.
+        bare_name = len(p.parts) == 1 and p.suffix == ""
+        if p.suffix == ".py" or (p.is_file() and not bare_name):
             # Explicit file path — use directly, whatever the suffix
             override_path = p
-        elif p.is_dir():
+        elif p.is_dir() and not bare_name:
             # Directory — look for config.py inside it
             override_path = p / "config.py"
         else:

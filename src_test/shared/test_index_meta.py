@@ -1155,3 +1155,31 @@ def test_main_branch_from_state():
     assert im.main_branch_from_state({"repo_commits": {}}) is None
     doc = {"repo_commits": {"b": {"main_branch": "develop"}, "a": {"main_branch": "main"}}}
     assert im.main_branch_from_state(doc) == "main"
+
+
+def test_main_branch_from_state_strips_padding():
+    """REGRESSION: a padded label must match the real branch name."""
+    doc = {"repo_commits": {"a": {"main_branch": " master "}}}
+    assert im.main_branch_from_state(doc) == "master"
+
+
+def test_main_branch_from_state_skips_blank_labels():
+    """A blank first repo does not hide the next repo's label."""
+    doc = {"repo_commits": {"a": {"main_branch": "   "}, "b": {"main_branch": "develop"}}}
+    assert im.main_branch_from_state(doc) == "develop"
+    doc = {"repo_commits": {"a": {"main_branch": ""}, "b": {"main_branch": "develop"}}}
+    assert im.main_branch_from_state(doc) == "develop"
+
+
+def test_main_branch_from_state_skips_non_dict_and_missing():
+    """Non-dict entries, missing and None main_branch are skipped."""
+    doc = {"repo_commits": {"a": "not-a-dict", "b": {"nope": 1},
+                            "c": {"main_branch": None}, "d": {"main_branch": "main"}}}
+    assert im.main_branch_from_state(doc) == "main"
+
+
+def test_main_branch_from_state_all_blank_returns_none():
+    """Every repo blank or missing yields None, not an empty string."""
+    doc = {"repo_commits": {"a": {"main_branch": ""}, "b": {"main_branch": "   "},
+                            "c": {"nope": 1}, "d": {"main_branch": None}}}
+    assert im.main_branch_from_state(doc) is None

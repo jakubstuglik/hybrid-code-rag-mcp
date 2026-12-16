@@ -765,11 +765,23 @@ class IndexStateCache:
 
 
 def main_branch_from_state(doc: Optional[dict]) -> Optional[str]:
-    """Main branch label recorded by the indexer (first repo, sorted by key)."""
+    """Main branch label recorded by the indexer (first repo, sorted by key).
+
+    Entries that are not dicts, have no ``main_branch``, or have a
+    blank (whitespace-only) value are skipped; the first non-blank
+    stripped label wins. Returns None when no repo has one.
+    """
     commits = (doc or {}).get("repo_commits") or {}
     for _key, rc in sorted(commits.items()):
-        if isinstance(rc, dict) and rc.get("main_branch"):
-            return str(rc["main_branch"])
+        if not isinstance(rc, dict):
+            continue
+        value = rc.get("main_branch")
+        if value is None:
+            continue
+        label = str(value).strip()
+        if not label:
+            continue
+        return label
     return None
 
 

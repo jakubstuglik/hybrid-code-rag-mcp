@@ -139,6 +139,27 @@ class TestBuildBranchFilter:
         f = branch_dedup_mod.build_branch_filter("master", "")
         assert f.should[0].match.any == ["master"]
 
+    def test_sequence_main_branches_all_in_match_any(self):
+        """A list of labels goes into MatchAny in order, plus IsEmpty clause."""
+        f = branch_dedup_mod.build_branch_filter(["master", "develop"])
+        assert f.should[0].match.any == ["master", "develop"]
+        assert len(f.should) == 2
+        from qdrant_client import models
+
+        assert isinstance(f.should[1], models.IsEmptyCondition)
+
+    def test_sequence_main_branches_with_feature(self):
+        """Feature branch is appended after the label list, not de-duplicated."""
+        f = branch_dedup_mod.build_branch_filter(["master", "develop"], "feature/x")
+        assert f.should[0].match.any == ["master", "develop", "feature/x"]
+        f = branch_dedup_mod.build_branch_filter(["master"], "master")
+        assert f.should[0].match.any == ["master", "master"]
+
+    def test_single_string_caller_unchanged(self):
+        """A bare str is one label, not a sequence of characters."""
+        f = branch_dedup_mod.build_branch_filter("develop")
+        assert f.should[0].match.any == ["develop"]
+
 
 # ────────────────────────────────────────────────
 # dedup_branch_results()
@@ -635,3 +656,92 @@ class TestGetMainBranchName:
         result = branch_dedup_mod.get_main_branch_name(cfg)
         assert result == 123
         assert isinstance(result, int)
+
+
+class TestGetMainBranchNames:
+    """Tests for get_main_branch_names() — every git_repo label, stripped."""
+
+    def test_two_repos_returns_both(self):
+        cfg = _make_cfg(
+            SOURCE_DIRS=[
+                {"type": "git_repo", "main_branch": "master", "path": "/repo-a"},
+                {"type": "git_repo", "main_branch": "develop", "path": "/repo-b"},
+            ]
+        )
+        assert branch_dedup_mod.get_main_branch_names(cfg) == ["master", "develop"]
+
+    def test_strips_and_dedupes(self):
+        cfg = _make_cfg(
+            SOURCE_DIRS=[
+                {"type": "git_repo", "main_branch": " master ", "path": "/repo-a"},
+                {"type": "git_repo", "main_branch": "master", "path": "/repo-b"},
+            ]
+        )
+        assert branch_dedup_mod.get_main_branch_names(cfg) == ["master"]
+
+    def test_strips_and_keeps_distinct_labels(self):
+        cfg = _make_cfg(
+            SOURCE_DIRS=[
+                {"type": "git_repo", "main_branch": " master ", "path": "/repo-a"},
+                {"type": "git_repo", "main_branch": " develop ", "path": "/repo-b"},
+            ]
+        )
+        assert branch_dedup_mod.get_main_branch_names(cfg) == ["master", "develop"]
+
+    def test_missing_key_defaults_to_master(self):
+        cfg = _make_cfg(
+            SOURCE_DIRS=[
+                {"type": "git_repo", "path": "/repo-a"},
+                {"type": "git_repo", "main_branch": "develop", "path": "/repo-b"},
+            ]
+        )
+        assert branch_dedup_mod.get_main_branch_names(cfg) == ["master", "develop"]
+
+    def test_first_blank_second_develop(self):
+        """A blank first repo is skipped; this is NOT a single-repo config."""
+        cfg = _make_cfg(
+            SOURCE_DIRS=[
+                {"type": "git_repo", "main_branch": "   ", "path": "/repo-a"},
+                {"type": "git_repo", "main_branch": "develop", "path": "/repo-b"},
+            ]
+        )
+        assert branch_dedup_mod.get_main_branch_names(cfg) == ["develop"]
+        # get_main_branch_name still returns the first repo's unstripped label.
+        assert branch_dedup_mod.get_main_branch_name(cfg) == "   "
+
+    def test_skips_non_git_entries(self):
+        cfg = _make_cfg(
+            SOURCE_DIRS=[
+                {"type": "source_set", "path": "docs"},
+                {"type": "git_repo", "main_branch": "trunk", "path": "/repo"},
+            ]
+        )
+        assert branch_dedup_mod.get_main_branch_names(cfg) == ["trunk"]
+
+    def test_skips_non_string_main_branch(self):
+        cfg = _make_cfg(
+            SOURCE_DIRS=[
+                {"type": "git_repo", "main_branch": 123, "path": "/repo-a"},
+                {"type": "git_repo", "main_branch": "develop", "path": "/repo-b"},
+            ]
+        )
+        assert branch_dedup_mod.get_main_branch_names(cfg) == ["develop"]
+
+    def test_no_git_repo_falls_back_to_single_label(self):
+        cfg = _make_cfg(SOURCE_DIRS=[{"type": "source_set", "path": "docs"}])
+        assert branch_dedup_mod.get_main_branch_names(cfg) == ["master"]
+
+    def test_all_blank_falls_back_to_single_label(self):
+        """Every main_branch blank: fall back to get_main_branch_name, unstripped."""
+        cfg = _make_cfg(
+            SOURCE_DIRS=[
+                {"type": "git_repo", "main_branch": "", "path": "/repo-a"},
+            ]
+        )
+        assert branch_dedup_mod.get_main_branch_names(cfg) == [""]
+        cfg = _make_cfg(
+            SOURCE_DIRS=[
+                {"type": "git_repo", "main_branch": "   ", "path": "/repo-a"},
+            ]
+        )
+        assert branch_dedup_mod.get_main_branch_names(cfg) == ["   "]

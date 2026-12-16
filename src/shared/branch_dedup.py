@@ -9,7 +9,7 @@ Used by ``rag_mcp.py`` when the ``branch`` parameter is specified. The
 parameter takes any configured overlay name, branch or tag.
 """
 
-from typing import List, Optional
+from typing import List, Optional, Sequence, Union
 
 from shared.log import log_debug, log_warn
 
@@ -33,13 +33,16 @@ BRANCH_PARAMETER_DESCRIPTION = (
 
 
 def build_branch_filter(
-    main_branch: str,
+    main_branch: Union[str, Sequence[str]],
     feature_branch: Optional[str] = None,
 ):
     """Build a Qdrant filter for branch-aware queries.
 
     Args:
-        main_branch: Name of the main branch (e.g. "develop").
+        main_branch: One label, or a sequence of labels (e.g. one per
+            configured git repo). A bare ``str`` is a single label, not a
+            sequence of characters — it is checked first. The sequence is
+            used in order; an empty sequence is not a valid call.
         feature_branch: Optional feature branch name.  When None, only
             main-branch and non-git (branch IS NULL) chunks are returned.
 
@@ -47,15 +50,18 @@ def build_branch_filter(
         A ``qdrant_client.models.Filter`` instance.
 
     Filter logic:
-      - No feature_branch: ``branch == main_branch OR branch IS NULL``
-      - With feature_branch: ``branch == main_branch OR branch == feature_branch OR branch IS NULL``
+      - No feature_branch: ``branch == main OR branch IS NULL``
+      - With feature_branch: ``branch == main OR branch == feature OR branch IS NULL``
 
     The ``branch IS NULL`` clause ensures non-git ``source_set`` chunks
     (which have no branch field) always pass through.
     """
     from qdrant_client import models
 
-    match_values = [main_branch]
+    if isinstance(main_branch, str):
+        match_values = [main_branch]
+    else:
+        match_values = list(main_branch)
     if feature_branch:
         match_values.append(feature_branch)
 
@@ -301,3 +307,35 @@ def get_main_branch_name(config) -> str:
                 return raw.strip()
             return raw
     return "master"
+
+
+def get_main_branch_names(config) -> List[str]:
+    """Main-branch labels for every ``git_repo`` in config, de-duplicated.
+
+    Walks SOURCE_DIRS in order. Missing ``main_branch`` defaults to
+    "master"; strings are stripped, blank and non-string values are
+    skipped; the first occurrence of each label is kept.
+
+    Difference from ``get_main_branch_name`` (first repo only): a config
+    whose first repo has a blank ``main_branch`` (e.g. "   ") and whose
+    second repo has "develop" yields ``["develop"]`` here, while
+    ``get_main_branch_name`` still returns "   " unstripped.
+
+    When no label survives (no git_repo, or every ``main_branch`` is
+    blank/non-string), returns ``[get_main_branch_name(config)]`` so a
+    single-repo config still feeds the filter the exact label the old
+    helper returns ("master", "" or "   ").
+    """
+    names: List[str] = []
+    for entry in getattr(config, "SOURCE_DIRS", None) or []:
+        if not isinstance(entry, dict) or entry.get("type") != "git_repo":
+            continue
+        raw = entry.get("main_branch", "master")
+        if not isinstance(raw, str):
+            continue
+        label = raw.strip()
+        if label and label not in names:
+            names.append(label)
+    if not names:
+        return [get_main_branch_name(config)]
+    return names

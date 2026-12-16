@@ -197,3 +197,97 @@ def test_main_branch_strip_consistent_across_paths():
     tool_label = asyncio.run(search_mod._resolve_main_branch(None, cfg, None))
     assert tool_label == indexer_label, f"search tool label: expected 'master', got {tool_label!r}"
     assert tool_label == search_label, "search tool label and search filter must strip identically"
+
+
+def _two_repo_cfg(main_a, main_b):
+    return types.SimpleNamespace(
+        SOURCE_DIRS=[
+            {
+                "type": "git_repo",
+                "path": "repo-a",
+                "main_branch": main_a,
+                "sources": [{"path": "src", "extensions": [".py"]}],
+            },
+            {
+                "type": "git_repo",
+                "path": "repo-b",
+                "main_branch": main_b,
+                "sources": [{"path": "src", "extensions": [".py"]}],
+            },
+        ],
+    )
+
+
+def test_two_repo_main_branch_labels_match_across_paths():
+    """REGRESSION: indexer, get_main_branch_names and the filter agree per repo."""
+    from config_loader import get_repo_groups
+    from shared.branch_dedup import (
+        build_branch_filter,
+        get_main_branch_name,
+        get_main_branch_names,
+    )
+
+    cfg = _two_repo_cfg("master", "develop")
+    groups = get_repo_groups(cfg)
+    indexer_labels = {g["main_branch"] for g in groups}
+    names = get_main_branch_names(cfg)
+    # The list asearch puts in the filter, not a direct call beside it.
+    labels = asyncio.run(search_mod._resolve_main_branch_labels(None, cfg, None))
+    qfilter = build_branch_filter(labels)
+    filter_labels = set(qfilter.should[0].match.any)
+
+    assert indexer_labels == {"master", "develop"}, indexer_labels
+    assert names == ["master", "develop"], names
+    assert labels == ["master", "develop"], labels
+    assert filter_labels == {"master", "develop"}, filter_labels
+    assert set(indexer_labels) == set(names) == set(labels) == filter_labels
+
+    # get_main_branch_name stays first-repo-only.
+    assert get_main_branch_name(cfg) == "master"
+
+
+def test_two_repo_padded_labels_filter_uses_stripped_values():
+    """Padded main_branch values reach the filter stripped and de-duplicated."""
+    from shared.branch_dedup import (
+        build_branch_filter,
+        get_main_branch_name,
+        get_main_branch_names,
+    )
+
+    from config_loader import get_repo_groups
+
+    cfg = _two_repo_cfg(" master ", " develop ")
+    indexer_labels = {g["main_branch"] for g in get_repo_groups(cfg)}
+    names = get_main_branch_names(cfg)
+    labels = asyncio.run(search_mod._resolve_main_branch_labels(None, cfg, None))
+    qfilter = build_branch_filter(labels)
+    assert names == ["master", "develop"], names
+    assert labels == names
+    assert indexer_labels == set(names)
+    assert qfilter.should[0].match.any == ["master", "develop"]
+    # First repo only, stripped by the old helper.
+    assert get_main_branch_name(cfg) == "master"
+
+
+def test_serving_only_labels_come_from_state_doc():
+    """No git_repo: one label from the published state, stripped."""
+    cfg = types.SimpleNamespace(
+        SOURCE_DIRS=[{"type": "source_set", "path": "docs"}]
+    )
+    doc = {"repo_commits": {"a": {"main_branch": " release "}}}
+    labels = asyncio.run(
+        search_mod._resolve_main_branch_labels(None, cfg, lambda: doc)
+    )
+    assert labels == ["release"], labels
+
+
+def test_serving_only_blank_state_falls_back_to_single_label():
+    """A state doc without a usable label falls back to get_main_branch_name."""
+    cfg = types.SimpleNamespace(
+        SOURCE_DIRS=[{"type": "source_set", "path": "docs"}]
+    )
+    doc = {"repo_commits": {"a": {"main_branch": "   "}}}
+    labels = asyncio.run(
+        search_mod._resolve_main_branch_labels(None, cfg, lambda: doc)
+    )
+    assert labels == ["master"], labels
