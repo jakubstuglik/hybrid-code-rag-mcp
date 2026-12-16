@@ -569,12 +569,124 @@ def test_kill_tree_stops_wrapper_and_child():
             pass
 
 
-def test_kill_tree_of_gone_pid_logs_and_returns():
-    proc = _spawn(code="pass")
-    proc.wait(timeout=30)
+class _KillFakeProc:
+    """psutil.Process stand-in that records terminate/kill calls."""
+
+    def __init__(self, create_time: float, calls: list[str], pid: int = 4321):
+        self.pid = pid
+        self._create_time = create_time
+        self._calls = calls
+
+    def create_time(self) -> float:
+        return self._create_time
+
+    def children(self, recursive: bool = True) -> list:
+        return []
+
+    def terminate(self) -> None:
+        self._calls.append("terminate")
+
+    def kill(self) -> None:
+        self._calls.append("kill")
+
+
+def _fake_psutil(monkeypatch, proc) -> None:
+    """Make ``psutil.Process(pid)`` return *proc*; it exits right after SIGTERM."""
+    monkeypatch.setattr(gc_mod.psutil, "Process", lambda pid: proc)
+    monkeypatch.setattr(
+        gc_mod.psutil, "wait_procs", lambda procs, timeout=None: (list(procs), [])
+    )
+
+
+def test_kill_tree_skips_pid_reused_by_another_process(monkeypatch):
+    """A recycled PID must not be signalled: start time does not match."""
+    calls: list[str] = []
+    _fake_psutil(monkeypatch, _KillFakeProc(create_time=2000.0, calls=calls))
     logs: list[str] = []
-    kill_process_tree(proc.pid, logs.append)
+    kill_process_tree(4321, logs.append, expected_create_time=1000.0)
+    assert any("already gone" in m for m in logs)
+    assert calls == []
+
+
+def test_kill_tree_terminates_when_create_time_matches(monkeypatch):
+    calls: list[str] = []
+    _fake_psutil(monkeypatch, _KillFakeProc(create_time=1000.0, calls=calls))
+    logs: list[str] = []
+    kill_process_tree(4321, logs.append, expected_create_time=1000.0)
+    assert calls == ["terminate"]
+    assert any("killed" in m for m in logs)
+
+
+def test_kill_tree_of_gone_pid_logs_and_returns(monkeypatch):
+    def _gone(pid):
+        raise psutil.NoSuchProcess(pid)
+
+    monkeypatch.setattr(gc_mod.psutil, "Process", _gone)
+    logs: list[str] = []
+    kill_process_tree(4321, logs.append)
     assert logs and "already gone" in logs[0]
+
+
+def test_kill_tree_without_expected_time_terminates(monkeypatch):
+    """Callers that do not pass a start time keep the plain terminate path."""
+    calls: list[str] = []
+    _fake_psutil(monkeypatch, _KillFakeProc(create_time=1000.0, calls=calls))
+    logs: list[str] = []
+    kill_process_tree(4321, logs.append)
+    assert calls == ["terminate"]
+    assert any("killed" in m for m in logs)
+
+
+# ── guard call paths pass the stored start time to the kill ─────────────────
+
+def test_refresh_guard_cleared_passes_stored_start_time(monkeypatch):
+    import refresh_guard as rg
+
+    recorded: dict = {}
+    monkeypatch.setattr(rg, "_find_pull_guard_pid", lambda name: 100)
+    monkeypatch.setattr(rg, "process_start_time", lambda pid: 111.0)
+    monkeypatch.setattr(
+        rg, "kill_process_tree", lambda pid, log, **kw: recorded.update(pid=pid, **kw)
+    )
+    monkeypatch.setattr(rg.time, "sleep", lambda s: None)
+    state: dict = {}
+    for _ in range(rg.MAX_SKIPS_BEFORE_KILL):
+        rg._pull_guard_cleared("cfg", state)
+    assert recorded["pid"] == 100
+    assert recorded["expected_create_time"] == 111.0
+
+
+def test_refresh_guard_decide_passes_stored_start_time(monkeypatch, tmp_path):
+    import refresh_guard as rg
+
+    recorded: dict = {}
+    state_path = tmp_path / "refresh_guard_state.json"
+    monkeypatch.setattr(rg, "_resolve_state_path", lambda name: state_path)
+    monkeypatch.setattr(rg, "_find_pull_guard_pid", lambda name: None)
+    monkeypatch.setattr(rg, "_find_indexer_pid", lambda name: 200)
+    monkeypatch.setattr(rg, "process_start_time", lambda pid: 222.0)
+    monkeypatch.setattr(
+        rg, "kill_process_tree", lambda pid, log, **kw: recorded.update(pid=pid, **kw)
+    )
+    monkeypatch.setattr(rg.time, "sleep", lambda s: None)
+    for _ in range(rg.MAX_SKIPS_BEFORE_KILL):
+        rg._decide("cfg", state_path, ["--yes"])
+    assert recorded["pid"] == 200
+    assert recorded["expected_create_time"] == 222.0
+
+
+def test_git_pull_guard_kill_process_forwards_start_time(monkeypatch):
+    import git_pull_guard as g
+
+    recorded: dict = {}
+    monkeypatch.setattr(
+        g, "kill_process_tree", lambda pid, log, **kw: recorded.update(pid=pid, **kw)
+    )
+    state: dict = {}
+    gc_mod.register_sighting(state, 300, 333.0)
+    g._kill_process(300, state.get("pid_start_time"))
+    assert recorded["pid"] == 300
+    assert recorded["expected_create_time"] == 333.0
 
 
 def test_kill_tree_escalates_to_sigkill(monkeypatch):

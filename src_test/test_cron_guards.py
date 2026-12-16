@@ -58,7 +58,7 @@ def guard(tmp_path, monkeypatch):
         world["started"].append(list(args))
         return _FakeProc(0)
 
-    def _kill(pid):
+    def _kill(pid, expected_create_time=None):
         world["killed"].append(pid)
         for key in ("running", "pull_guards"):
             if pid in world[key]:
@@ -130,7 +130,9 @@ def test_reused_pid_counts_as_a_new_run(guard):
 def test_no_second_indexer_when_kill_left_one_running(guard, monkeypatch):
     """H3b: if a process for the config survives the kill, do not start another."""
     guard["running"].extend([100, 101])
-    monkeypatch.setattr(rg, "_kill_process", lambda pid: guard["killed"].append(pid))
+    monkeypatch.setattr(
+        rg, "_kill_process", lambda pid, expected_create_time=None: guard["killed"].append(pid)
+    )
     for _ in range(3):
         guard["run"]()
     assert guard["killed"] == [100]
@@ -262,7 +264,9 @@ def test_pull_guard_counts_and_kills_another_guard(tmp_path, monkeypatch):
     monkeypatch.setattr(g, "_find_guard_pid", lambda name: 4242)
     monkeypatch.setattr(g, "_find_indexer_pid", lambda name: None)
     monkeypatch.setattr(g, "process_start_time", lambda pid: 7.0)
-    monkeypatch.setattr(g, "_kill_process", killed.append)
+    monkeypatch.setattr(
+        g, "_kill_process", lambda pid, expected_create_time=None: killed.append(pid)
+    )
     monkeypatch.setattr(g.time, "sleep", lambda s: None)
     monkeypatch.setattr(sys, "argv", ["git_pull_guard.py", "--config", "c"])
     assert [g._main() for _ in range(3)] == [0, 0, 0]
@@ -408,7 +412,9 @@ def test_reused_pid_of_a_pull_guard_is_a_new_guard(guard):
 
 def test_no_indexer_when_the_pull_guard_survives_the_kill(guard, monkeypatch):
     guard["pull_guards"].append(300)
-    monkeypatch.setattr(rg, "_kill_process", lambda pid: guard["killed"].append(pid))
+    monkeypatch.setattr(
+        rg, "_kill_process", lambda pid, expected_create_time=None: guard["killed"].append(pid)
+    )
     for _ in range(3):
         guard["run"]()
     assert guard["killed"] == [300]

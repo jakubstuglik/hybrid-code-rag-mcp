@@ -108,9 +108,13 @@ def _write_state(state_path: Path, state: dict) -> None:
     write_state(state_path, state)
 
 
-def _kill_process(pid: int) -> None:
-    """Terminate a process and its children (SIGTERM, then SIGKILL after 10 s)."""
-    kill_process_tree(pid, _log)
+def _kill_process(pid: int, expected_create_time: float | None = None) -> None:
+    """Terminate a process and its children (SIGTERM, then SIGKILL after 10 s).
+
+    *expected_create_time* guards against PID reuse: the kill only proceeds
+    when the process still has that start time.
+    """
+    kill_process_tree(pid, _log, expected_create_time=expected_create_time)
 
 
 def _resolve_state_path(config_name: str) -> Path:
@@ -360,7 +364,7 @@ def _main() -> int:
         _log(
             f"Stale git_pull_guard PID {running_pid} ({skip_count} consecutive skips). Killing."
         )
-        _kill_process(running_pid)
+        _kill_process(running_pid, state.get("pid_start_time"))
         time.sleep(2)
         reset_sightings(state)
         _write_state(state_path, state)

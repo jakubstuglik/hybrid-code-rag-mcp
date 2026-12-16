@@ -261,13 +261,36 @@ def write_state(state_path: Path, state: dict) -> None:
     os.replace(tmp, state_path)
 
 
-def kill_process_tree(pid: int, log: LogFn, *, timeout: float = 10.0) -> None:
-    """Terminate *pid* and all its descendants; SIGKILL what is left after *timeout*."""
+def kill_process_tree(
+    pid: int,
+    log: LogFn,
+    *,
+    timeout: float = 10.0,
+    expected_create_time: float | None = None,
+) -> None:
+    """Terminate *pid* and all its descendants; SIGKILL what is left after *timeout*.
+
+    When *expected_create_time* is given, the PID must still belong to the
+    process with that start time; a PID reused by another process is left
+    alone (the OS can recycle PIDs quickly while a process is exiting).
+    """
     try:
         root = psutil.Process(pid)
     except psutil.NoSuchProcess:
         log(f"Process {pid} already gone before kill attempt.")
         return
+    if expected_create_time is not None:
+        try:
+            create_time = root.create_time()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            log(f"Process {pid} already gone before kill attempt (identity not confirmed).")
+            return
+        if create_time != expected_create_time:
+            log(
+                f"Process {pid} already gone before kill attempt: its start time does "
+                f"not match the recorded one; the PID was reused."
+            )
+            return
     try:
         children = root.children(recursive=True)
     except (psutil.NoSuchProcess, psutil.AccessDenied):

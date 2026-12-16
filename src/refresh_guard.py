@@ -107,9 +107,13 @@ def _write_state(state_path: Path, state: dict) -> None:
     write_state(state_path, state)
 
 
-def _kill_process(pid: int) -> None:
-    """Terminate a process and its children (SIGTERM, then SIGKILL after 10 s)."""
-    kill_process_tree(pid, _log)
+def _kill_process(pid: int, expected_create_time: float | None = None) -> None:
+    """Terminate a process and its children (SIGTERM, then SIGKILL after 10 s).
+
+    *expected_create_time* guards against PID reuse: the kill only proceeds
+    when the process still has that start time.
+    """
+    kill_process_tree(pid, _log, expected_create_time=expected_create_time)
 
 
 def _start_indexer(indexer_args: List[str]) -> subprocess.Popen:
@@ -179,7 +183,7 @@ def _pull_guard_cleared(config_name: str, state: dict) -> bool:
         f"git_pull_guard PID {pull_pid} has been running for {count} consecutive "
         f"cron periods for config '{config_name}'. Killing it."
     )
-    _kill_process(pull_pid)
+    _kill_process(pull_pid, sightings.get("pid_start_time"))
     time.sleep(2)
     state.pop(PULL_GUARD_STATE_KEY, None)
     still_running = _find_pull_guard_pid(config_name)
@@ -229,7 +233,7 @@ def _decide(config_name: str, state_path: Path, args: List[str]):
         f"Indexer PID {running_pid} has been running for {skip_count} consecutive "
         f"cron periods for config '{config_name}'. Killing stale process and restarting."
     )
-    _kill_process(running_pid)
+    _kill_process(running_pid, state.get("pid_start_time"))
 
     # Brief pause to let Qdrant/TEI connections close cleanly.
     time.sleep(2)
