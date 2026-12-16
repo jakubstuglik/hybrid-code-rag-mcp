@@ -184,10 +184,10 @@ def test_git_read_failure_does_not_abort_the_run(env):
     )
 
     def _read_fail(_repo, _ref, _paths):
-        raise RuntimeError("git read down")
+        raise OSError("temp dir unavailable")
 
     env.mp.setattr(git_ops, "read_files_to_temp_dir", _read_fail)
-    env.mod.run_branch_overlay_indexing()
+    assert env.mod.run_branch_overlay_indexing() == 1
     assert client.delete_calls == []
     assert stamps[-1]["signature"] is None
     assert cleaned  # cleanup ran: the function did not abort before it
@@ -202,10 +202,10 @@ def test_diff_failure_does_not_abort_the_run(env):
     )
 
     def _diff_fail(*_args, **_kwargs):
-        raise RuntimeError("diff down")
+        raise git_ops.GitError("diff down")
 
     env.mp.setattr(overlay, "diff_overlay", _diff_fail)
-    env.mod.run_branch_overlay_indexing()
+    assert env.mod.run_branch_overlay_indexing() == 1
     assert stamps == []  # no stamp at all: the overlay was skipped before indexing
     assert client.delete_calls == []
     assert cleaned

@@ -544,8 +544,12 @@ def _check_git_repo_working_dirs() -> None:
     sys.exit(1)
 
 
-def run_indexing(mode="full"):
-    """Run the indexing process: full rebuild or incremental refresh."""
+def run_indexing(mode="full") -> int:
+    """Run the indexing process: full rebuild or incremental refresh.
+
+    Returns the number of branch/tag overlays that failed; 0 when there were
+    none. The index state is published even when overlays failed.
+    """
     # Validate device config before doing any heavy work (model load, Qdrant connect).
     # This gives a clear message instead of a cryptic stack trace.
     check = validate_device_config(config)
@@ -598,8 +602,9 @@ def run_indexing(mode="full"):
         ensure_branch_payload_index()
         backfill_branch_payload()
 
+    failed_overlays = 0
     if has_branches:
-        run_branch_overlay_indexing()
+        failed_overlays = run_branch_overlay_indexing() or 0
     elif has_git_repos:
         # No overlays configured, but we still need to clean up
         # branch/tag overlays that were previously indexed and have since
@@ -608,6 +613,7 @@ def run_indexing(mode="full"):
 
     # Serving-only MCP servers read index state and provenance from Qdrant.
     _publish_index_state("end of run", ensure_provenance=True)
+    return failed_overlays
 
 
 # Main manifest of the current run (set by run_indexing); the state document
@@ -1841,7 +1847,7 @@ def _overlay_unchanged_since_last_run(label: str, signature: str) -> bool:
     return count > 0
 
 
-def run_branch_overlay_indexing() -> None:
+def run_branch_overlay_indexing() -> int:
     """Index configured overlays for every git repo group.
 
     Branch overlays diff with the merge-base (three-dot). Tag overlays diff
@@ -1849,9 +1855,15 @@ def run_branch_overlay_indexing() -> None:
     (no checkout), upsert points whose ``branch`` payload is the overlay
     name, and store tombstones for deletes. Removing an overlay from config
     deletes its points and manifest on the next run.
+
+    Returns the number of overlays that failed in this run: a diff that
+    raised ``GitError`` or ``OSError``, or an overlay whose files could not be
+    read, hashed or written to Qdrant. Skips (missing ref, up to date, empty
+    diff, corrupt manifest) are not failures, so the return value is 0 when
+    every overlay was skipped or indexed completely.
     """
     from config_loader import get_repo_groups
-    from shared.git_ops import read_files_to_temp_dir
+    from shared.git_ops import GitError, read_files_to_temp_dir
     from shared.overlay import (
         configured_overlays,
         diff_overlay,
@@ -1862,7 +1874,9 @@ def run_branch_overlay_indexing() -> None:
 
     repo_groups = get_repo_groups(config)
     if not repo_groups:
-        return
+        return 0
+
+    failed_overlays = 0
 
     # Collect all (repo, branch) pairs that should exist
     configured_branches: set[tuple[str, str]] = set()
@@ -1896,8 +1910,9 @@ def run_branch_overlay_indexing() -> None:
                     spec,
                     paths=git_prefixes if git_prefixes else None,
                 )
-            except Exception as exc:  # noqa: BLE001  # a failed diff skips this overlay; the run continues
-                log_warn(f"Cannot diff {feature_branch} vs {main_branch}: {exc}")
+            except (GitError, OSError) as exc:  # a failed diff skips this overlay; the run continues and reports it
+                log_error(f"Cannot diff {feature_branch} vs {main_branch}: {exc}")
+                failed_overlays += 1
                 continue
             if diff is None:
                 if kind == "branch":
@@ -2064,8 +2079,8 @@ def run_branch_overlay_indexing() -> None:
                         temp_dir = read_files_to_temp_dir(
                             repo_path, read_at, git_paths_to_read
                         )
-                    except Exception as exc:  # noqa: BLE001  # failed git read: no temp dir, so the file loop below fails closed
-                        log_warn(f"{label} Cannot read files for {feature_branch}: {exc}")
+                    except OSError as exc:  # failed temp dir / write: no temp dir, so the file loop below fails closed
+                        log_error(f"{label} Cannot read files for {feature_branch}: {exc}")
                         temp_dir = None
 
                 # ── Build file states (like get_current_file_states but for branch) ──
@@ -2298,6 +2313,7 @@ def run_branch_overlay_indexing() -> None:
                 overlay_journal.finish(branch_manifest.get("files", {}))
                 _publish_index_state(f"overlay {feature_branch}")
                 if overlay_failed:
+                    failed_overlays += 1
                     log_warn(
                         f"{label} {feature_branch} overlay incomplete (errors); "
                         f"the next run retries it"
@@ -2312,6 +2328,7 @@ def run_branch_overlay_indexing() -> None:
 
     # ── Clean up overlays (branches and tags) removed from config ──
     _cleanup_stale_branches(configured_branches)
+    return failed_overlays
 
 
 def _main_branch_labels() -> set[str] | None:
@@ -4730,6 +4747,14 @@ def clear_collection_and_local_files(client) -> None:
     log("Done.")
 
 
+def exit_code_for_overlay_failures(failed: int) -> int:
+    """1 when at least one overlay failed, otherwise 0."""
+    if not failed:
+        return 0
+    log_error(f"{failed} overlay(s) failed; the index run is incomplete")
+    return 1
+
+
 if args.dry_run:
     # dry-run does not take the write lock; still honor --log-to-file.
     _configure_log_to_file()
@@ -4870,7 +4895,8 @@ else:
 
 _exit_code = 0
 try:
-    run_indexing(mode)
+    failed_overlays = run_indexing(mode) or 0
+    _exit_code = exit_code_for_overlay_failures(failed_overlays)
 except PendingRecoveryError as exc:
     log_error(f"Stopped: {exc}. Fix Qdrant and run again; the journal is kept.")
     _exit_code = 3

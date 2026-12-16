@@ -131,26 +131,16 @@ FAIL_OPEN_ALLOWED = {
         "src/index_rag.py",
         "run_branch_overlay_indexing",
         0,
-    ): "a failed diff skips this overlay; no points are deleted and no success signature is stored; later overlays still run",
-    (
-        "src/index_rag.py",
-        "run_branch_overlay_indexing",
-        1,
-    ): "a failed git read leaves no temp dir, so unread files are not deleted and no success signature is stored",
-    (
-        "src/index_rag.py",
-        "run_branch_overlay_indexing",
-        2,
     ): "the hash-failed file is not deleted and the success signature is not stored; the next run retries",
     (
         "src/index_rag.py",
         "run_branch_overlay_indexing",
-        3,
+        1,
     ): "a failed count forces a full re-index; the overlay is not marked up to date",
     (
         "src/index_rag.py",
         "run_branch_overlay_indexing",
-        4,
+        2,
     ): "failed deletes keep the manifest entries and no success signature is stored; the next run retries",
     (
         "src/index_rag.py",
