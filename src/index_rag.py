@@ -4666,17 +4666,26 @@ def run_calculate_histogram():
 def clear_collection_and_local_files(client) -> None:
     """Delete the vector collection, then the local manifest, journals and SQLite file.
 
-    A missing collection is not an error: the manifest, branch manifests, journals
-    and the SQLite file are still removed. Any other delete error is re-raised
-    and local files stay, so no point is orphaned and the next run can retry.
-    A ``None`` result is unknown, not "nothing was deleted": a warning is logged,
-    ``RuntimeError`` is raised and every local file stays.
+    A delete error whose text says the collection is missing is only treated as
+    "missing" after ``collection_exists`` returns exactly ``False``: the
+    manifest, branch manifests, journals and the SQLite file are still removed.
+    ``True``, any other value, or a failing exists check is not proof of
+    absence: the original delete exception is re-raised (or the exists-check
+    error propagates) and every local file stays. Any other delete error is
+    re-raised without an exists check, so no point is orphaned and the next run
+    can retry. A ``None`` result is unknown, not "nothing was deleted": a
+    warning is logged, ``RuntimeError`` is raised and every local file stays.
     """
     log("Clearing vector collection and manifest...")
     try:
         result = client.delete_collection(collection_name=config.COLLECTION_NAME)
     except Exception as exc:  # only "collection missing" is not an error
         if not is_not_found_error(exc):
+            raise
+        # A 404 is not proof of absence: confirm with the server before
+        # treating the collection as missing. Only exactly False confirms it;
+        # anything else (including a failing exists check) keeps local files.
+        if client.collection_exists(collection_name=config.COLLECTION_NAME) is not False:
             raise
         log(f"Collection '{config.COLLECTION_NAME}' does not exist; nothing to delete")
     else:

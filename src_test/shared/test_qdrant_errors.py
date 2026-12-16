@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import builtins
 import io
 
 import grpc
@@ -29,11 +30,6 @@ def _rest_not_found(body: bytes = b"Collection `c` doesn't exist") -> Unexpected
     )
 
 
-class _GrpcNotFound(grpc.RpcError):
-    def code(self):
-        return grpc.StatusCode.NOT_FOUND
-
-
 class _GrpcInternal(grpc.RpcError):
     def code(self):
         return grpc.StatusCode.INTERNAL
@@ -44,6 +40,38 @@ class _GrpcCodeRaises(grpc.RpcError):
         raise RuntimeError("no status code here")
 
 
+class _GrpcStatus(grpc.RpcError):
+    def __init__(self, status=None, details=None, message="", details_raises=False):
+        super().__init__(message)
+        self._status = status if status is not None else grpc.StatusCode.NOT_FOUND
+        self._details = details
+        self._details_raises = details_raises
+
+    def code(self):
+        return self._status
+
+    def details(self):
+        if self._details_raises:
+            raise RuntimeError("no details here")
+        return self._details
+
+
+class _DuckStatus(Exception):
+    def __init__(self, status="NOT_FOUND", details=None, message="", details_raises=False):
+        super().__init__(message)
+        self._status = status
+        self._details = details
+        self._details_raises = details_raises
+
+    def code(self):
+        return self._status
+
+    def details(self):
+        if self._details_raises:
+            raise RuntimeError("no details here")
+        return self._details
+
+
 @pytest.fixture
 def out(monkeypatch):
     buf = io.StringIO()
@@ -52,6 +80,19 @@ def out(monkeypatch):
     monkeypatch.delenv("HCR_DEBUG", raising=False)
     yield buf
     log_module._stream = original
+
+
+@pytest.fixture
+def no_grpc(monkeypatch):
+    """Force the ``import grpc`` inside the module under test to fail."""
+    real_import = builtins.__import__
+
+    def _import(name, *args, **kwargs):
+        if name == "grpc":
+            raise ImportError("no grpc here")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _import)
 
 
 class _Client:
@@ -92,12 +133,38 @@ class TestIsNotFound:
         assert is_not_found_error(_rest_not_found(b"collection NOT_FOUND"))
         assert is_not_found_error(_rest_not_found(b"Collection `c` does not exist"))
 
-    def test_grpc_not_found_is_not_found_without_collection_text(self):
-        assert is_not_found_error(_GrpcNotFound())
+    def test_grpc_not_found_without_collection_text_is_not_not_found(self):
+        # A bare NOT_FOUND is not proof: it also means a missing point.
+        assert not is_not_found_error(_GrpcStatus())
+        assert not is_not_found_error(_GrpcStatus(details="Point 42 not found"))
+
+    def test_grpc_not_found_about_a_missing_collection_is_not_found(self):
+        assert is_not_found_error(_GrpcStatus(details="Collection `c` doesn't exist"))
+        assert is_not_found_error(_GrpcStatus(message="Collection `c` not found"))
+        assert is_not_found_error(_GrpcStatus(details=42, message="collection c not_found"))
+
+    def test_grpc_not_found_with_empty_or_none_details_checks_only_the_message(self):
+        assert not is_not_found_error(_GrpcStatus(details=""))
+        assert not is_not_found_error(_GrpcStatus(details=None, message="Point 42 not found"))
+        assert is_not_found_error(_GrpcStatus(details="", message="Collection `c` does not exist"))
+
+    def test_grpc_not_found_with_details_that_raises_is_not_found_false(self):
+        # No fallback to the message when details() raises.
+        assert not is_not_found_error(_GrpcStatus(details_raises=True))
+        assert not is_not_found_error(
+            _GrpcStatus(details_raises=True, message="Collection `c` not found")
+        )
 
     def test_other_grpc_codes_are_not_not_found(self):
         assert not is_not_found_error(_GrpcInternal())
         assert not is_not_found_error(_GrpcCodeRaises())
+        # A non-NOT_FOUND status stays False even when it names a collection.
+        assert not is_not_found_error(
+            _GrpcStatus(status=grpc.StatusCode.UNAVAILABLE, details="Collection `c` not found")
+        )
+        assert not is_not_found_error(
+            _GrpcStatus(status=grpc.StatusCode.PERMISSION_DENIED, details="Collection `c` not found")
+        )
         # grpc.RpcError itself has no code(): calling code() fails -> False.
         assert not is_not_found_error(grpc.RpcError("Collection `c` does not exist"))
 
@@ -129,6 +196,57 @@ class TestIsNotFound:
         assert not is_not_found_error(AssertionError("Delete collection returned None"))
 
 
+class TestLocalMissingCollectionValueError:
+    def test_local_missing_collection_is_not_found(self):
+        assert is_not_found_error(ValueError("Collection demo not found"))
+        assert is_not_found_error(ValueError("collection Demo not found"))
+
+    def test_local_shape_edge_cases_are_not_found(self):
+        assert not is_not_found_error(ValueError("Collection not found"))
+        assert not is_not_found_error(ValueError("Collection demo not found."))
+        assert not is_not_found_error(ValueError("Collection demo not found: extra"))
+        assert not is_not_found_error(ValueError(" Collection demo not found "))
+        assert not is_not_found_error(ValueError("Point 42 not found"))
+        assert not is_not_found_error(ValueError("Collection demo doesn't exist"))
+
+    def test_other_exception_types_with_the_same_text_are_not_not_found(self):
+        assert not is_not_found_error(Exception("Collection demo not found"))
+
+
+class TestDuckTypedGrpcWithoutThePackage:
+    """The fallback path applies the same collection-text rule."""
+
+    def test_not_found_about_a_missing_collection(self, no_grpc):
+        assert is_not_found_error(_DuckStatus(details="Collection `c` doesn't exist"))
+        assert is_not_found_error(_DuckStatus(message="Collection `c` not found"))
+
+    def test_not_found_without_collection_text(self, no_grpc):
+        assert not is_not_found_error(_DuckStatus())
+        assert not is_not_found_error(_DuckStatus(details="Point 42 not found"))
+        assert not is_not_found_error(_DuckStatus(details="", message="404"))
+
+    def test_other_status_names_are_not_not_found(self, no_grpc):
+        assert not is_not_found_error(_DuckStatus(status="UNAVAILABLE", details="Collection `c`"))
+        assert not is_not_found_error(_DuckStatus(status="INTERNAL", details="Collection `c`"))
+        assert not is_not_found_error(_DuckStatus(status="not_found", details="Collection `c`"))
+
+    def test_details_that_raise_is_not_found_false(self, no_grpc):
+        assert not is_not_found_error(_DuckStatus(details_raises=True))
+        assert not is_not_found_error(
+            _DuckStatus(details_raises=True, message="Collection `c` not found")
+        )
+
+    def test_code_that_raises_is_not_found_false(self, no_grpc):
+        class _Raises(Exception):
+            def code(self):
+                raise RuntimeError("no status code here")
+
+        assert not is_not_found_error(_Raises())
+
+    def test_no_code_at_all_is_not_found_false(self, no_grpc):
+        assert not is_not_found_error(Exception("Collection `c` not found"))
+
+
 class TestLogUnreadable:
     def test_not_found_is_silent_by_default(self, out):
         log_unreadable("Could not read c", _rest_not_found())
@@ -138,6 +256,23 @@ class TestLogUnreadable:
         monkeypatch.setenv("HCR_DEBUG", "1")
         log_unreadable("Could not read c", _rest_not_found())
         assert "[DEBUG] Could not read c: collection not found" in out.getvalue()
+
+    def test_local_missing_collection_is_silent_by_default(self, out):
+        log_unreadable("Could not read c", ValueError("Collection demo not found"))
+        assert out.getvalue() == ""
+
+    def test_local_missing_collection_shows_with_debug(self, out, monkeypatch):
+        monkeypatch.setenv("HCR_DEBUG", "1")
+        log_unreadable("Could not read c", ValueError("Collection demo not found"))
+        assert "[DEBUG] Could not read c: collection not found" in out.getvalue()
+
+    def test_plain_value_error_warns(self, out):
+        log_unreadable("Could not read c", ValueError("something else"))
+        assert "[WARN] Could not read c: something else" in out.getvalue()
+
+    def test_other_exception_with_local_text_warns(self, out):
+        log_unreadable("Could not read c", Exception("Collection demo not found"))
+        assert "[WARN] Could not read c: Collection demo not found" in out.getvalue()
 
     def test_plain_exception_with_collection_text_warns(self, out):
         log_unreadable("Could not read c", Exception("Collection `c` doesn't exist!"))

@@ -22,8 +22,10 @@ temporary index folder; Qdrant is faked.
 The ``--clear`` body (``clear_collection_and_local_files``) is fail-closed
 too: when ``delete_collection`` fails with a real error the exception
 propagates and the manifest, branch manifests, journals and the SQLite file
-all stay put; a successful delete removes every one of them.  A missing
-collection is success and local files are still removed.
+all stay put; a successful delete removes every one of them.  A "collection
+missing" error only counts as missing after ``collection_exists`` returns
+exactly ``False``. ``True`` or any other value re-raises the original delete
+error, and a failing exists check propagates that error. Local files stay.
 """
 
 from __future__ import annotations
@@ -32,13 +34,31 @@ import json
 import types
 from pathlib import Path
 
+import grpc
 import pytest
 from qdrant_client import models
 from qdrant_client.http.exceptions import UnexpectedResponse
 
 from shared.pending_points import JOURNAL_SUFFIX
-
 from src_test._index_rag_loader import FakeQdrantClient, load_index_rag, make_fake_config
+
+
+
+class _GrpcNotFound(grpc.RpcError):
+    """gRPC ``NOT_FOUND`` with fixed ``details()``; no server needed."""
+
+    def __init__(self, details: str) -> None:
+        self._details = details
+
+    def code(self) -> grpc.StatusCode:
+        return grpc.StatusCode.NOT_FOUND
+
+    def details(self) -> str:
+        return self._details
+
+    def __str__(self) -> str:
+        return self._details
+
 
 PREFIX = "index_manifest_branch_"
 
@@ -615,13 +635,29 @@ class TestMainBranchLabelsFailClosed:
 
 
 class _ClearClient:
-    """Fake Qdrant client for the --clear body: records the delete call."""
+    """Fake Qdrant client for the --clear body: records the delete and exists calls."""
 
-    def __init__(self, fail: bool = False, result: bool | None = True, exc: Exception | None = None) -> None:
+    def __init__(
+        self,
+        fail: bool = False,
+        result: bool | None = True,
+        exc: Exception | None = None,
+        exists: bool | None = False,
+        exists_exc: Exception | None = None,
+    ) -> None:
         self._fail = fail
         self._result = result
         self._exc = exc
+        self._exists = exists
+        self._exists_exc = exists_exc
         self.deleted: list[str] = []
+        self.exists_calls: list[str] = []
+
+    def collection_exists(self, collection_name: str) -> bool | None:
+        self.exists_calls.append(collection_name)
+        if self._exists_exc is not None:
+            raise self._exists_exc
+        return self._exists
 
     def delete_collection(self, collection_name: str) -> bool | None:
         if self._exc is not None:
@@ -646,8 +682,9 @@ def _make_local_files(env) -> tuple[Path, Path, Path, Path]:
 
 class TestClearCollectionAndLocalFiles:
     """The --clear body is fail-closed around the collection delete: a real
-    error propagates and every local file stays; a missing collection is
-    success and local files are still removed."""
+    error propagates and every local file stays; a "collection missing" error
+    is success and local files are still removed only after ``collection_exists``
+    returns exactly ``False``."""
 
     def test_failed_delete_raises_and_keeps_every_local_file(self, env):
         files = _make_local_files(env)
@@ -657,6 +694,7 @@ class TestClearCollectionAndLocalFiles:
         for path in files:
             assert path.exists(), f"{path.name} must survive a failed delete"
         assert client.deleted == []
+        assert client.exists_calls == []
 
     def test_successful_delete_removes_every_local_file(self, env, monkeypatch):
         files = _make_local_files(env)
@@ -665,6 +703,7 @@ class TestClearCollectionAndLocalFiles:
         monkeypatch.setattr(env.mod, "log", lambda msg="": lines.append(str(msg)))
         env.mod.clear_collection_and_local_files(client)
         assert client.deleted == [env.mod.config.COLLECTION_NAME]
+        assert client.exists_calls == []  # a real delete needs no exists check
         for path in files:
             assert not path.exists(), f"{path.name} must be removed on success"
         assert any(f"Deleted collection '{env.mod.config.COLLECTION_NAME}'" in line for line in lines)
@@ -686,6 +725,7 @@ class TestClearCollectionAndLocalFiles:
         lines: list[str] = []
         monkeypatch.setattr(env.mod, "log", lambda msg="": lines.append(str(msg)))
         env.mod.clear_collection_and_local_files(client)  # no raise
+        assert client.exists_calls == [env.mod.config.COLLECTION_NAME]
         for path in files:
             assert not path.exists(), f"{path.name} must be removed when the collection is missing"
         assert client.deleted == []
@@ -720,6 +760,7 @@ class TestClearCollectionAndLocalFiles:
         for path in files:
             assert path.exists(), f"{path.name} must survive a failed delete"
         assert client.deleted == []
+        assert client.exists_calls == []  # a rejected "missing" error needs no exists check
 
     def test_falsy_delete_result_still_removes_local_files(self, env, monkeypatch):
         files = _make_local_files(env)
@@ -730,6 +771,7 @@ class TestClearCollectionAndLocalFiles:
         for path in files:
             assert not path.exists(), f"{path.name} must be removed on a falsy delete result"
         assert client.deleted == [env.mod.config.COLLECTION_NAME]
+        assert client.exists_calls == []  # a falsy result needs no exists check
         assert not any("Deleted collection" in line for line in lines)
         assert any("Nothing was deleted" in line for line in lines)
 
@@ -742,5 +784,113 @@ class TestClearCollectionAndLocalFiles:
             env.mod.clear_collection_and_local_files(client)
         for path in files:
             assert path.exists(), f"{path.name} must survive an unknown delete result"
+        assert client.exists_calls == []  # a None result needs no exists check
         assert any("unknown" in line for line in env.warnings)
         assert not any("Nothing was deleted" in line for line in lines)
+
+    def test_gateway_404_with_exists_true_reraises_and_keeps_files(self, env, monkeypatch):
+        exc = UnexpectedResponse(
+            status_code=404,
+            reason_phrase="Not Found",
+            content=b"Collection `x` doesn't exist",
+            headers={},
+        )
+        files = _make_local_files(env)
+        client = _ClearClient(exc=exc, exists=True)
+        lines: list[str] = []
+        monkeypatch.setattr(env.mod, "log", lambda msg="": lines.append(str(msg)))
+        with pytest.raises(UnexpectedResponse):
+            env.mod.clear_collection_and_local_files(client)
+        assert client.exists_calls == [env.mod.config.COLLECTION_NAME]
+        for path in files:
+            assert path.exists(), f"{path.name} must survive an unconfirmed 404"
+        assert not any("does not exist" in line for line in lines)
+        assert not any("Deleted collection" in line for line in lines)
+
+    def test_gateway_404_with_exists_check_error_reraises_and_keeps_files(self, env):
+        exc = UnexpectedResponse(
+            status_code=404,
+            reason_phrase="Not Found",
+            content=b"Collection `x` doesn't exist",
+            headers={},
+        )
+        files = _make_local_files(env)
+        client = _ClearClient(exc=exc, exists_exc=RuntimeError("exists check failed"))
+        with pytest.raises(RuntimeError, match="exists check failed"):
+            env.mod.clear_collection_and_local_files(client)
+        assert client.exists_calls == [env.mod.config.COLLECTION_NAME]
+        for path in files:
+            assert path.exists(), f"{path.name} must survive a failed exists check"
+
+    def test_gateway_404_with_exists_none_reraises_and_keeps_files(self, env):
+        exc = UnexpectedResponse(
+            status_code=404,
+            reason_phrase="Not Found",
+            content=b"Collection `x` doesn't exist",
+            headers={},
+        )
+        files = _make_local_files(env)
+        client = _ClearClient(exc=exc, exists=None)
+        with pytest.raises(UnexpectedResponse):
+            env.mod.clear_collection_and_local_files(client)
+        assert client.exists_calls == [env.mod.config.COLLECTION_NAME]
+        for path in files:
+            assert path.exists(), f"{path.name} must survive a non-False exists result"
+
+    def test_grpc_not_found_collection_confirmed_missing_removes_files(self, env):
+        exc = _GrpcNotFound("Collection `x` not found")
+        files = _make_local_files(env)
+        client = _ClearClient(exc=exc, exists=False)
+        env.mod.clear_collection_and_local_files(client)  # no raise
+        assert client.exists_calls == [env.mod.config.COLLECTION_NAME]
+        for path in files:
+            assert not path.exists(), f"{path.name} must be removed for a confirmed gRPC 404"
+
+    def test_grpc_not_found_collection_confirmed_still_present_reraises(self, env):
+        exc = _GrpcNotFound("Collection `x` not found")
+        files = _make_local_files(env)
+        client = _ClearClient(exc=exc, exists=True)
+        with pytest.raises(grpc.RpcError):
+            env.mod.clear_collection_and_local_files(client)
+        assert client.exists_calls == [env.mod.config.COLLECTION_NAME]
+        for path in files:
+            assert path.exists(), f"{path.name} must survive an unconfirmed gRPC NOT_FOUND"
+
+    def test_local_value_error_confirmed_missing_removes_files(self, env):
+        exc = ValueError(f"Collection {env.mod.config.COLLECTION_NAME} not found")
+        files = _make_local_files(env)
+        client = _ClearClient(exc=exc, exists=False)
+        env.mod.clear_collection_and_local_files(client)  # no raise
+        assert client.exists_calls == [env.mod.config.COLLECTION_NAME]
+        for path in files:
+            assert not path.exists(), f"{path.name} must be removed for a confirmed local 404"
+
+    def test_local_value_error_confirmed_still_present_reraises(self, env):
+        exc = ValueError(f"Collection {env.mod.config.COLLECTION_NAME} not found")
+        files = _make_local_files(env)
+        client = _ClearClient(exc=exc, exists=True)
+        with pytest.raises(ValueError):
+            env.mod.clear_collection_and_local_files(client)
+        assert client.exists_calls == [env.mod.config.COLLECTION_NAME]
+        for path in files:
+            assert path.exists(), f"{path.name} must survive an unconfirmed local ValueError"
+
+    def test_point_not_found_value_error_reraises_without_exists_check(self, env):
+        exc = ValueError("Point 42 not found")
+        files = _make_local_files(env)
+        client = _ClearClient(exc=exc)
+        with pytest.raises(ValueError):
+            env.mod.clear_collection_and_local_files(client)
+        assert client.exists_calls == []
+        for path in files:
+            assert path.exists(), f"{path.name} must survive a point-level error"
+
+    def test_grpc_not_found_point_reraises_without_exists_check(self, env):
+        exc = _GrpcNotFound("Point 42 not found")
+        files = _make_local_files(env)
+        client = _ClearClient(exc=exc)
+        with pytest.raises(grpc.RpcError):
+            env.mod.clear_collection_and_local_files(client)
+        assert client.exists_calls == []
+        for path in files:
+            assert path.exists(), f"{path.name} must survive a point-level gRPC error"

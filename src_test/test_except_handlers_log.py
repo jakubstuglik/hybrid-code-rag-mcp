@@ -79,6 +79,11 @@ ALLOWED = {
     ): "too-large batches are split and retried; a single point or a non-size error is re-raised",
     (
         "src/shared/qdrant_errors.py",
+        "_grpc_details_or_message",
+        0,
+    ): "if details() raises the error is not a missing collection; the caller reports the original exception",
+    (
+        "src/shared/qdrant_errors.py",
         "_is_grpc_not_found",
         0,
     ): "if code() raises the status is not NOT_FOUND, so returning False is correct; the caller reports the original exception",
