@@ -46,6 +46,9 @@ effect after restarting the MCP server. Detailed upgrade tables live in
   indexer logs an error, leaves that overlay's points and success signature untouched,
   carries on with the other overlays and exits with code 1. Any other exception still
   propagates. A missing branch or tag name is still a skip, not a failure.
+- A git diff whose output cannot be decoded as text, for example a file name that is not
+  valid in the text encoding, counts as one failed overlay. The error is logged, that
+  overlay is skipped, and the other overlays still run. The overlay phase is not aborted.
 - The main-branch label stored in an index-state document is stripped. A blank label is
   skipped and the next repository's label is used, and search matches the main branch of
   every configured git repository, not only the first one. A single repository behaves as

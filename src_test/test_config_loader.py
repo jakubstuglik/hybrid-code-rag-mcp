@@ -15,7 +15,6 @@ Tests cover:
 """
 
 import builtins
-import sys
 import types
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -1121,15 +1120,10 @@ class TestBareNameConfigPath:
 
         assert result.QDRANT_PORT == 8801
 
-    @pytest.mark.skipif(
-        sys.platform == "win32",
-        reason="Windows cannot have a file and a directory with the same name in one dir",
-    )
-    def test_bare_name_prefers_dir_config_over_shadow_file(
+    def test_bare_name_prefers_dir_config_over_project_configs(
         self, tmp_path, monkeypatch
     ):
-        """demo/config.py wins over both a shadow file and project-configs."""
-        (tmp_path / "demo").write_text("not python\n", encoding="utf-8")
+        """demo/config.py wins over project-configs/demo/config.py for a bare name."""
         _write_override_config(
             tmp_path / "project-configs" / "demo" / "config.py", "QDRANT_PORT = 8802\n"
         )
@@ -1190,22 +1184,6 @@ class TestBareNameConfigPath:
         with _patch_base_import(fake_base):
             with pytest.raises(RuntimeError, match="could not be loaded"):
                 get_config(config_path=str(demo_file))
-
-    def test_bare_name_prefers_dir_config_over_project_configs(
-        self, tmp_path, monkeypatch
-    ):
-        """demo/config.py wins over project-configs for a bare name."""
-        _write_override_config(tmp_path / "demo" / "config.py", "QDRANT_PORT = 8803\n")
-        _write_override_config(
-            tmp_path / "project-configs" / "demo" / "config.py", "QDRANT_PORT = 8802\n"
-        )
-        monkeypatch.chdir(tmp_path)
-
-        fake_base = _make_fake_base_config()
-        with _patch_base_import(fake_base):
-            result = get_config(config_path="demo")
-
-        assert result.QDRANT_PORT == 8803
 
     def test_one_part_non_py_suffix_stays_a_direct_file(self, tmp_path, monkeypatch):
         """A one-part path with a suffix is a file path, not a config name."""

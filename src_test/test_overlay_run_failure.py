@@ -126,6 +126,20 @@ def test_diff_os_error_counts_one_failure_and_other_overlay_still_runs(env):
     assert any("Cannot diff" in msg for msg in seen.errors)
 
 
+def test_diff_unicode_decode_error_counts_one_failure_and_other_overlay_still_runs(env):
+    def _diff_one(name):
+        if name == "feature/x":
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        return _diff(name, [("A", "y.py")])
+
+    seen = _setup(env, specs=[BRANCH, OTHER], diff_for=_diff_one)
+    assert env.mod.run_branch_overlay_indexing() == 1
+    assert [c["branch_label"] for c in seen.refresh_calls] == ["feature/y"]
+    assert [s["name"] for s in seen.stamps] == ["feature/y"]
+    assert any("Cannot diff" in msg for msg in seen.errors)
+    assert not any("Cannot diff" in msg for msg in seen.warnings)
+
+
 def test_diff_runtime_error_propagates(env):
     def _diff_one(name):
         if name == "feature/x":

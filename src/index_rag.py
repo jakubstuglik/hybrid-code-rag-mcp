@@ -1857,10 +1857,10 @@ def run_branch_overlay_indexing() -> int:
     deletes its points and manifest on the next run.
 
     Returns the number of overlays that failed in this run: a diff that
-    raised ``GitError`` or ``OSError``, or an overlay whose files could not be
-    read, hashed or written to Qdrant. Skips (missing ref, up to date, empty
-    diff, corrupt manifest) are not failures, so the return value is 0 when
-    every overlay was skipped or indexed completely.
+    raised ``GitError``, ``OSError`` or ``UnicodeDecodeError``, or an overlay whose
+    files could not be read, hashed or written to Qdrant. Skips (missing ref, up to
+    date, empty diff, corrupt manifest) are not failures, so the return value is 0
+    when every overlay was skipped or indexed completely.
     """
     from config_loader import get_repo_groups
     from shared.git_ops import GitError, read_files_to_temp_dir
@@ -1910,7 +1910,7 @@ def run_branch_overlay_indexing() -> int:
                     spec,
                     paths=git_prefixes if git_prefixes else None,
                 )
-            except (GitError, OSError) as exc:  # a failed diff skips this overlay; the run continues and reports it
+            except (GitError, OSError, UnicodeDecodeError) as exc:  # a failed diff skips this overlay; the run continues and reports it
                 log_error(f"Cannot diff {feature_branch} vs {main_branch}: {exc}")
                 failed_overlays += 1
                 continue
