@@ -28,6 +28,11 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 ## [Unreleased]
 
 ### Fixed
+- C# reader: `///` documentation comments still attach to the declaration directly
+  below them, a documentation comment separated by a blank line does not attach, and a
+  standalone documentation comment is still its own comment chunk. This holds for
+  tree-sitter-c-sharp 0.25, where those comments are `documentation_comment` nodes that
+  include the trailing newline; the dependency is now capped at `tree-sitter-c-sharp<0.26`.
 - A gRPC `NOT_FOUND` is treated as a missing collection only when its error text names a
   collection: the word `collection` plus wording such as `not found`. A missing point
   (`Point 42 not found`) is not a missing collection, and an empty detail is no proof

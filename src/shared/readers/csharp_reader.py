@@ -42,7 +42,6 @@ from shared.readers._structured import (
     RawChunk,
     StructuredReaderBase,
     collapse,
-    free_comment_block,
     nested_header,
     node_text,
     text_until,
@@ -75,6 +74,59 @@ FIELD_NODES = {
 }
 BODY_NODES = {"declaration_list", "enum_member_declaration_list"}
 CODE_BODY_NODES = {"block", "arrow_expression_clause"}
+
+_COMMENT_TYPES = ("comment", "documentation_comment")
+
+
+def _last_text_row(node: Node) -> int:
+    """0-based row of the last line of *node* that contains non-newline text.
+
+    A documentation_comment node includes its trailing newline, so end_point
+    is column 0 of the next line.  Other comment nodes end on the text itself.
+    """
+    row, col = node.end_point
+    if col == 0 and row > node.start_point[0]:
+        return row - 1
+    return row
+
+
+def _comment_text(node: Node, content_bytes: bytes) -> str:
+    """Text of a comment node, one stripped line per source line.
+
+    A documentation_comment may cover several /// lines and include their
+    indentation plus a trailing newline.  Strip each line so the text matches
+    a grammar that emits one comment node per line.  Other comments are
+    unchanged.
+    """
+    if node.type != "documentation_comment":
+        return node_text(node, content_bytes)
+    raw = content_bytes[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
+    return "\n".join(line.strip() for line in raw.splitlines() if line.strip())
+
+
+def _comment_block(node: Node, detached_next: tuple = ()) -> Optional[List[Node]]:
+    """The run of adjacent comment nodes starting at *node*, if it stands alone.
+
+    Returns ``None`` when *node* is not the first comment of its run, or when
+    the run sits directly above a declaration (it is that declaration's doc
+    comment and is kept with it).
+    """
+    prev = node.prev_sibling
+    if prev is not None and prev.type in _COMMENT_TYPES and _last_text_row(prev) >= node.start_point[0] - 1:
+        return None
+    block = [node]
+    nxt = node.next_sibling
+    while nxt is not None and nxt.type in _COMMENT_TYPES and nxt.start_point[0] <= _last_text_row(block[-1]) + 1:
+        block.append(nxt)
+        nxt = nxt.next_sibling
+    if (
+        nxt is not None
+        and nxt.type not in detached_next
+        and nxt.type not in ("{", "}")
+        and nxt.start_point[0] <= _last_text_row(block[-1]) + 1
+    ):
+        return None
+    return block
 
 
 def _name(node: Node, content_bytes: bytes) -> Optional[str]:
@@ -137,8 +189,8 @@ def _leading_doc(node: Node, content_bytes: bytes) -> Optional[str]:
     docs: List[str] = []
     prev = node.prev_sibling
     row = node.start_point[0]
-    while prev is not None and prev.type == "comment" and prev.end_point[0] >= row - 1:
-        docs.append(node_text(prev, content_bytes))
+    while prev is not None and prev.type in _COMMENT_TYPES and _last_text_row(prev) >= row - 1:
+        docs.append(_comment_text(prev, content_bytes))
         row = prev.start_point[0]
         prev = prev.prev_sibling
     if not docs:
@@ -165,7 +217,7 @@ class CSharpFileReader(StructuredReaderBase):
                 members.append(f"{inner} {{ ... }}" if _body(child) is not None else inner)
             elif t == "enum_member_declaration":
                 members.append(collapse(node_text(child, content_bytes)) + ",")
-            elif t not in ("{", "}", ";", ",", "comment") and child.is_named:
+            elif t not in ("{", "}", ";", ",", *_COMMENT_TYPES) and child.is_named:
                 # preprocessor regions etc.: look one level inside
                 for sub in child.children:
                     if sub.type in METHOD_NODES or sub.type in FIELD_NODES or sub.type == "constructor_declaration":
@@ -330,14 +382,14 @@ class CSharpFileReader(StructuredReaderBase):
                 raw.append(RawChunk.from_node(leaf_type, node, text, current, body=body_text, extra=extra))
                 return
 
-            if t == "comment":
+            if t in _COMMENT_TYPES:
                 current = nesting[-1] if nesting else ""
                 if current and current in summarised:
                     return
-                block = free_comment_block(node)
+                block = _comment_block(node)
                 if block is None:
                     return
-                txt = "\n".join(node_text(b, content_bytes) for b in block)
+                txt = "\n".join(_comment_text(b, content_bytes) for b in block)
                 if len(txt) < self.MIN_COMMENT_CHARS:
                     return
                 text = f"{prefix_for(ns, nesting, header)}\n{txt}"

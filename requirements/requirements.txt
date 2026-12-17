@@ -31,6 +31,7 @@ tokenizers==0.21.4
 # Parsers and code analysis
 tree-sitter==0.25.2
 tree-sitter-language-pack==0.13.0
+tree-sitter-c-sharp<0.26
 
 # File handling
 pypdf==6.7.4

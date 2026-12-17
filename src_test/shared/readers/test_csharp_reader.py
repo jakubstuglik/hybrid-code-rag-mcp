@@ -231,3 +231,99 @@ class TestLineComments:
         docs = _load(tmp_path, self.HEADER)
         assert not any("in-memory list" in d.text for d in _types(docs, "block_comment"))
         assert "in-memory list" in _summary(docs, "OrderBook").text
+
+
+class TestDocComments:
+    """``///`` docs attach to the declaration below; a blank line detaches them."""
+
+    BLANK_LINE = (
+        "namespace Demo;\n"
+        "\n"
+        "/// <summary>Keeps an in-memory list of orders for the demo application.</summary>\n"
+        "\n"
+        "public class Shelf\n"
+        "{\n"
+        "    public int Count() { return 0; }\n"
+        "}\n"
+    )
+
+    ATTACHED = (
+        "namespace Demo;\n"
+        "\n"
+        "/// <summary>\n"
+        "/// Keeps an in-memory list of orders for the demo application.\n"
+        "/// </summary>\n"
+        "public class OrderBook\n"
+        "{\n"
+        "    /// <summary>\n"
+        "    /// Finds an order by its identifier in the list.\n"
+        "    /// </summary>\n"
+        "    public int Find(int id) { return id; }\n"
+        "}\n"
+    )
+
+    MIXED_RUN = (
+        "namespace Demo;\n"
+        "\n"
+        "// Copyright header line that shares a run with the documentation comment below.\n"
+        "/// <summary>Mixed run documentation comment that continues the line comment above.</summary>\n"
+        "\n"
+        "public class Shelf\n"
+        "{\n"
+        "    public int Count() { return 0; }\n"
+        "}\n"
+    )
+
+    END_OF_FILE = (
+        "namespace Demo;\n"
+        "\n"
+        "public class Shelf\n"
+        "{\n"
+        "    public int Count() { return 0; }\n"
+        "}\n"
+        "\n"
+        "/// <summary>Standalone documentation kept as its own comment chunk at end of file.</summary>\n"
+    )
+
+    def test_blank_line_doc_does_not_attach(self, tmp_path):
+        docs = _load(tmp_path, self.BLANK_LINE)
+        assert "in-memory list" not in _summary(docs, "Shelf").text
+        members = "\n".join(d.text for d in _types(docs, "method_declaration"))
+        assert "in-memory list" not in members
+
+    def test_multiline_doc_attaches_to_class_and_method(self, tmp_path):
+        docs = _load(tmp_path, self.ATTACHED)
+        assert "Keeps an in-memory list of orders for the demo application." in _summary(docs, "OrderBook").text
+        m = [d for d in _types(docs, "method_declaration") if d.metadata.get("function_name") == "Find"][0]
+        assert "Finds an order by its identifier in the list." in m.text
+        assert (
+            "/// <summary>\n"
+            "/// Finds an order by its identifier in the list.\n"
+            "/// </summary>\n"
+            "public int Find"
+        ) in m.text
+        assert "public int Find" in m.text
+        assert not any("Keeps an in-memory list of orders for the demo application." in d.text for d in _types(docs, "block_comment"))
+        assert not any("Finds an order by its identifier in the list." in d.text for d in _types(docs, "block_comment"))
+
+    def test_mixed_line_and_doc_comment_run_is_one_block(self, tmp_path):
+        docs = _load(tmp_path, self.MIXED_RUN)
+        comments = _types(docs, "block_comment")
+        assert len(comments) == 1
+        assert "Copyright header line that shares a run" in comments[0].text
+        assert "Mixed run documentation comment that continues the line comment above." in comments[0].text
+        assert "Mixed run documentation comment that continues the line comment above." not in _summary(docs, "Shelf").text
+
+    def test_standalone_doc_at_end_of_file_is_block_comment(self, tmp_path):
+        docs = _load(tmp_path, self.END_OF_FILE)
+        comments = _types(docs, "block_comment")
+        assert len(comments) == 1
+        assert "Standalone documentation kept as its own comment chunk at end of file." in comments[0].text
+
+    def test_standalone_doc_with_blank_line_is_block_comment(self, tmp_path):
+        docs = _load(tmp_path, self.BLANK_LINE)
+        comments = _types(docs, "block_comment")
+        assert len(comments) == 1
+        assert "in-memory list" in comments[0].text
+        members = "\n".join(d.text for d in _types(docs, "method_declaration"))
+        assert "in-memory list" not in members
