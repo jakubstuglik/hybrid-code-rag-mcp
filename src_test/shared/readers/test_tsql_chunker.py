@@ -656,6 +656,35 @@ class TestForceSplitOversized:
     def test_empty_list(self):
         assert _force_split_oversized([]) == []
 
+    def test_insert_column_list_does_not_recurse(self):
+        """A prefixed INSERT column list has no later split boundary.
+
+        Cutting at the INSERT and writing the same prefix back used to
+        rebuild a chunk of equal length and recurse until RecursionError.
+        """
+        prefix_name = "dbo.usp_OrdersExportToVat"
+        header = (
+            f"-- Procedure: {prefix_name}\n"
+            "-- Parameters: @res varchar(1000)\n"
+            f"-- Description: {prefix_name}\n"
+        )
+        column = "\t[TrN_Column], [TrN_Other], [TrN_More],\n" * 400
+        chunk = TSqlChunk(
+            text=header + "INSERT INTO #h (\n" + column,
+            node_type="procedure_body",
+            start_line=10,
+            end_line=420,
+            object_name=prefix_name,
+            object_type="PROCEDURE",
+            parameters="@res varchar(1000)",
+        )
+        assert len(chunk.text) > FORCE_SPLIT_CHARS
+        result = _force_split_oversized([chunk])
+        assert len(result) > 1
+        for sub in result:
+            assert len(sub.text) <= FORCE_SPLIT_CHARS
+            assert prefix_name in sub.text
+
 
 class TestChunkTsql:
     """Tests for chunk_tsql() -- the main entry point."""

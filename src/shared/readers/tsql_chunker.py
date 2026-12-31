@@ -903,6 +903,57 @@ def _force_split_oversized(chunks: List[TSqlChunk]) -> List[TSqlChunk]:
     return result
 
 
+def _split_did_not_shrink(parent: TSqlChunk, parts: List[TSqlChunk]) -> bool:
+    """True when an oversized piece is not strictly shorter than the parent.
+
+    A body split that only removes the context prefix, then writes that same
+    prefix back, produces a piece of equal length and would recurse forever.
+    """
+    parent_len = len(parent.text)
+    if not parts:
+        return True
+    return any(
+        len(part.text) >= parent_len and len(part.text) > FORCE_SPLIT_CHARS for part in parts
+    )
+
+
+def _char_split_chunk(chunk: TSqlChunk) -> List[TSqlChunk]:
+    """Cut an oversized chunk by character so every piece is under the cap.
+
+    The context prefix is kept on each piece when it fits. It is not repeated
+    on top of a prefix that is already there.
+    """
+    prefix = ""
+    body = chunk.text
+    if chunk.object_name and "body" in chunk.node_type:
+        prefix = _make_context_prefix(chunk.object_type, chunk.object_name, chunk.parameters)
+        if prefix and body.startswith(prefix):
+            body = body[len(prefix) :]
+    budget = FORCE_SPLIT_CHARS - len(prefix)
+    if budget < MIN_CHUNK_CHARS:
+        prefix = ""
+        body = chunk.text
+        budget = FORCE_SPLIT_CHARS
+
+    pieces: List[TSqlChunk] = []
+    for start in range(0, len(body), budget):
+        piece = body[start : start + budget]
+        if not piece.strip():
+            continue
+        pieces.append(
+            TSqlChunk(
+                text=prefix + piece,
+                node_type=chunk.node_type,
+                start_line=chunk.start_line,
+                end_line=chunk.end_line,
+                object_name=chunk.object_name,
+                object_type=chunk.object_type,
+                parameters=chunk.parameters,
+            )
+        )
+    return pieces or [chunk]
+
+
 def _force_split_chunk(chunk: TSqlChunk) -> List[TSqlChunk]:
     """Split an oversized chunk at the best available internal boundary.
 
@@ -911,13 +962,49 @@ def _force_split_chunk(chunk: TSqlChunk) -> List[TSqlChunk]:
     2. Blank lines
     3. Lines starting with major SQL keywords (SELECT, INSERT, UPDATE, IF)
     4. Arbitrary midpoint (last resort)
-    """
-    lines = chunk.text.split("\n")
-    total_lines = len(lines)
 
-    if total_lines <= 2:
+    A candidate that does not make the oversized piece shorter is rejected.
+    The body is then cut in half, and a single over-long line is cut by
+    character. That stops the prefix-restore loop.
+    """
+    if len(chunk.text) <= FORCE_SPLIT_CHARS:
         return [chunk]
 
+    lines = chunk.text.split("\n")
+    total_lines = len(lines)
+    sub_chunks: Optional[List[TSqlChunk]] = None
+
+    if total_lines > 2:
+        sub_chunks = _split_at_best_boundary(chunk, lines)
+        if sub_chunks is not None and _split_did_not_shrink(chunk, sub_chunks):
+            sub_chunks = None
+
+    if sub_chunks is None:
+        if total_lines > 2:
+            mid = total_lines // 2
+            midpoint = _do_split(chunk, lines, mid)
+            if not _split_did_not_shrink(chunk, midpoint):
+                sub_chunks = midpoint
+        if sub_chunks is None:
+            sub_chunks = _char_split_chunk(chunk)
+
+    final: List[TSqlChunk] = []
+    for sc in sub_chunks:
+        if len(sc.text) > FORCE_SPLIT_CHARS:
+            if len(sc.text) >= len(chunk.text):
+                final.extend(_char_split_chunk(sc))
+            else:
+                final.extend(_force_split_chunk(sc))
+        else:
+            final.append(sc)
+
+    return final
+
+
+def _split_at_best_boundary(
+    chunk: TSqlChunk, lines: List[str]
+) -> Optional[List[TSqlChunk]]:
+    """Return a structural split, or None when no boundary qualifies."""
     split_candidates: List[Tuple[int, int]] = []
 
     running_size = 0
@@ -940,8 +1027,7 @@ def _force_split_chunk(chunk: TSqlChunk) -> List[TSqlChunk]:
             split_candidates.append((i, 4))
 
     if not split_candidates:
-        mid = total_lines // 2
-        return _do_split(chunk, lines, mid)
+        return None
 
     ideal_size = FORCE_SPLIT_CHARS // 2
     best_candidate = None
@@ -956,18 +1042,8 @@ def _force_split_chunk(chunk: TSqlChunk) -> List[TSqlChunk]:
             best_candidate = idx
 
     if best_candidate is None:
-        return [chunk]
-
-    sub_chunks = _do_split(chunk, lines, best_candidate)
-
-    final: List[TSqlChunk] = []
-    for sc in sub_chunks:
-        if len(sc.text) > FORCE_SPLIT_CHARS:
-            final.extend(_force_split_chunk(sc))
-        else:
-            final.append(sc)
-
-    return final
+        return None
+    return _do_split(chunk, lines, best_candidate)
 
 
 def _do_split(chunk: TSqlChunk, lines: List[str], split_at: int) -> List[TSqlChunk]:
@@ -999,6 +1075,8 @@ def _do_split(chunk: TSqlChunk, lines: List[str], split_at: int) -> List[TSqlChu
             prefix = _make_context_prefix(
                 chunk.object_type, chunk.object_name, chunk.parameters
             )
+            if prefix and part2_text.startswith(prefix):
+                prefix = ""
 
         result.append(
             TSqlChunk(

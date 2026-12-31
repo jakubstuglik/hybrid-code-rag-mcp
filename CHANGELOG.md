@@ -28,6 +28,14 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 ## [Unreleased]
 
 ### Fixed
+- T-SQL force-split no longer recurses forever on a procedure body that is one long
+  `INSERT` column list. Cutting at the `INSERT` line removed the context prefix and
+  wrote the same prefix back, so the chunk stayed the same length until Python raised
+  `RecursionError` and the refresh aborted. A split that does not make the oversized
+  piece shorter is now rejected. The body is then split in half, and a single
+  over-long line is cut by character. Each piece stays at or under 16,000 characters
+  and keeps the procedure name. No `--clear`. A file is re-chunked when the next
+  refresh already has it marked modified.
 - C# reader: `///` documentation comments still attach to the declaration directly
   below them, a documentation comment separated by a blank line does not attach, and a
   standalone documentation comment is still its own comment chunk. This holds for
