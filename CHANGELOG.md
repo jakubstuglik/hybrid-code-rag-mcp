@@ -27,6 +27,8 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 
 ## [Unreleased]
 
+## [0.28.1] - 2026-12-31
+
 ### Fixed
 - T-SQL force-split no longer recurses forever on a procedure body that is one long
   `INSERT` column list. Cutting at the `INSERT` line removed the context prefix and
@@ -1072,7 +1074,8 @@ effect after restarting the MCP server. Detailed upgrade tables live in
 - Qdrant backend with hybrid dense + sparse (BM25-style) search, incremental
   refresh driven by a manifest, path mapping and path excludes.
 
-[Unreleased]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.28.0...HEAD
+[Unreleased]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.28.1...HEAD
+[0.28.1]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.28.0...v0.28.1
 [0.28.0]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.27.0...v0.28.0
 [0.27.0]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/jakubstuglik/hybrid-code-rag-mcp/compare/v0.25.0...v0.26.0
